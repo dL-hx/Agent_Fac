@@ -14,6 +14,14 @@ The Worker also supports an opt-in local coding loop. Set `NIGHTSHIFT_LOCAL_WORK
 
 The Reviewer role is available at `POST /api/tasks/{task_key}/review`. It evaluates execution status, Proof status, workspace test results, and model output, then returns `approved`, `recommendation`, `reasons`, and `changes`. With a configured model it asks the provider for a strict JSON review. Without credentials it uses deterministic local evidence checks and recommends changes whenever evidence is missing or failed. Reviews are stored in `task_reviews` and can be listed from `/api/tasks/{task_key}/reviews`.
 
+### GitHub integration
+
+GitHub access is opt-in. Configure a fine-grained `GITHUB_TOKEN` with repository contents and pull-request write permission, plus `GITHUB_REPOSITORY=owner/repository` in `.env`. The Settings page also exposes `GET /api/github/authorize`, which opens GitHub's official authorization page. The app never asks for or stores a GitHub password. OAuth callback tokens are stored in the local service database only. Use `GET /api/github/status` and `POST /api/github/test` to inspect and verify the connection. `GITHUB_API_URL` may be changed for an HTTPS GitHub Enterprise origin.
+
+Select the software factory folder from Settings. It must be the Git repository root inside `NIGHTSHIFT_WORKSPACE_ROOT`. This selection is used by workspace execution and publishing.
+
+An optional publish endpoint is available at `POST /api/tasks/{task_key}/github/publish`. It remains disabled until `GITHUB_PUBLISH_ENABLED=true` and each request includes `confirmation: "PUBLISH"`. It validates that the selected workspace is the repository root, checks the configured remote, scans added diff content for private keys, API keys, tokens, passwords, and sensitive `.env` files, then can explicitly create a repository, commit selected paths, push a branch, and create a pull request. Set `include_all_changes: true` when the whole working tree should be committed. Publishing never runs through a shell and refuses repository or remote mismatches.
+
 ## Frontend preview
 
 The current factory dashboard is captured below. The GIF shows the real local Vite interface and browser worker evidence flow.
@@ -52,6 +60,19 @@ npm --prefix frontend run dev
 ```
 
 Open `http://127.0.0.1:5173/`.
+
+### One-click scripts
+
+The repository root contains launch scripts that resolve their own location, so they can be started from any working directory.
+
+- Windows users can double-click `start_all.bat` to open the backend and frontend in separate terminal windows. `start_backend.bat` and `start_frontend.bat` start only one service.
+- Git Bash, WSL, macOS, and Linux users can run `./start_all.sh`, `./start_backend.sh`, or `./start_frontend.sh`.
+- `rebuild_backend_env.bat` or `./rebuild_backend_env.sh` removes and recreates `backend/.venv`, then installs `backend/requirements.txt`.
+- `rebuild_dependencies.bat` or `./rebuild_dependencies.sh` rebuilds the backend environment and runs `npm ci` for the frontend.
+
+The Playwright browser is optional because it is a large download. Set `INSTALL_PLAYWRIGHT_BROWSERS=1` before running a rebuild script when Chromium is needed. The scripts use `backend/.venv` by default and accept `BACKEND_VENV_DIR` when a different in-project location is required.
+
+The `.sh` files require a Bash runtime. Native Windows Explorer does not execute `.sh` files by itself, so use the `.bat` files for double-click startup on Windows.
 
 The frontend animates through factory states, exposes the task lanes, proof computers, operator activity, approval queue, and directive modal. The directive endpoint uses Zhipu `glm-4-flash` when `ZHIPUAI_API_KEY` is present. Without a key it returns a deterministic local plan so the workflow remains testable.
 

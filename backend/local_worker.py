@@ -9,6 +9,7 @@ operator actions.
 from __future__ import annotations
 
 import os
+import base64
 import subprocess
 import shlex
 import re
@@ -38,6 +39,7 @@ class WorkspaceResult:
     status: str
     branch: str
     passed: bool
+    secret_findings: list[str]
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -51,6 +53,7 @@ class WorkspaceResult:
                 "passed": self.test_returncode == 0 if self.test_returncode is not None else None,
             },
             "git": {"diff": self.diff, "status": self.status, "branch": self.branch},
+            "security": {"secret_findings": self.secret_findings, "safe_to_publish": not self.secret_findings},
             "passed": self.passed,
         }
 
@@ -72,7 +75,10 @@ def local_worker_enabled(settings: dict[str, str] | None = None) -> bool:
 
 def workspace_root(requested: str | None = None) -> Path:
     configured = Path(os.getenv("NIGHTSHIFT_WORKSPACE_ROOT") or Path(__file__).resolve().parent.parent).expanduser().resolve()
-    root = Path(requested).expanduser().resolve() if requested else configured
+    candidate = Path(requested).expanduser() if requested else configured
+    if requested and not candidate.is_absolute():
+        candidate = configured / candidate
+    root = candidate.resolve()
     try:
         root.relative_to(configured)
     except ValueError as exc:
@@ -130,8 +136,12 @@ def _run(command: list[str], root: Path, timeout: int = 30) -> subprocess.Comple
 def git_snapshot(root: Path) -> dict[str, str]:
     status = _run(["git", "status", "--short"], root, timeout=15)
     diff = _run(["git", "diff", "--no-ext-diff", "--no-color"], root, timeout=30)
+    staged_diff = _run(["git", "diff", "--cached", "--no-ext-diff", "--no-color"], root, timeout=30)
     branch = _run(["git", "branch", "--show-current"], root, timeout=15)
-    diff_text = diff.stdout if diff.returncode == 0 else diff.stderr
+    diff_text = ""
+    if staged_diff.returncode == 0:
+        diff_text += staged_diff.stdout
+    diff_text += diff.stdout if diff.returncode == 0 else diff.stderr
     if status.returncode == 0:
         for line in status.stdout.splitlines():
             if not line.startswith("?? "):
@@ -148,6 +158,122 @@ def git_snapshot(root: Path) -> dict[str, str]:
         "diff": diff_text,
         "branch": branch.stdout.strip() if branch.returncode == 0 else "",
     }
+
+
+_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("private_key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("github_token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
+    ("cloud_key", re.compile(r"\b(?:AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9]{20,})\b")),
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
+    (
+        "credential_assignment",
+        re.compile(r"(?i)\b(?:api[_-]?key|secret|token|password|passwd|private[_-]?key)\b\s*[:=]\s*[\"']?[A-Za-z0-9_./+=-]{16,}"),
+    ),
+)
+
+
+def scan_git_diff(diff: str) -> list[str]:
+    """Return redacted finding labels for secrets in added diff content."""
+    findings: set[str] = set()
+    current_path = ""
+    for line in str(diff or "").splitlines():
+        if line.startswith("+++ b/"):
+            current_path = line[6:].strip()
+            filename = Path(current_path).name.lower()
+            if filename.startswith(".env") and filename != ".env.example":
+                findings.add(f"sensitive_file:{current_path}")
+            continue
+        if not line.startswith("+") or line.startswith("+++"):
+            continue
+        for label, pattern in _SECRET_PATTERNS:
+            if pattern.search(line[1:]):
+                findings.add(label)
+    return sorted(findings)
+
+
+def git_publish_snapshot(root: Path) -> dict[str, str | list[str]]:
+    """Validate a workspace and collect the exact data used by publishing."""
+    root = Path(root).resolve()
+    top = _run(["git", "rev-parse", "--show-toplevel"], root, timeout=15)
+    if top.returncode != 0:
+        raise WorkspacePathError("workspace is not a Git repository")
+    git_root = Path(top.stdout.strip()).resolve()
+    if git_root != root:
+        raise WorkspacePathError("workspace must be the Git repository root")
+    snapshot = git_snapshot(root)
+    remote = _run(["git", "remote", "get-url", "origin"], root, timeout=15)
+    return {
+        "workspace": str(root),
+        "branch": snapshot["branch"],
+        "remote": remote.stdout.strip() if remote.returncode == 0 else "",
+        "status": snapshot["status"],
+        "diff": snapshot["diff"],
+        "secret_findings": scan_git_diff(snapshot["diff"]),
+    }
+
+
+def _validate_branch(branch: str) -> str:
+    value = str(branch or "").strip()
+    if not value or value.startswith("-") or any(char in value for char in "\r\n\\") or ".." in value or "//" in value or "@{" in value:
+        raise ValueError("invalid Git branch name")
+    if not re.fullmatch(r"[A-Za-z0-9._/-]+", value):
+        raise ValueError("invalid Git branch name")
+    return value
+
+
+def add_git_remote(root: Path, remote_url: str, remote: str = "origin") -> None:
+    remote = str(remote or "origin").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", remote):
+        raise ValueError("invalid Git remote name")
+    existing = _run(["git", "remote", "get-url", remote], root, timeout=15)
+    if existing.returncode == 0:
+        return
+    added = _run(["git", "remote", "add", remote, str(remote_url)], root, timeout=15)
+    if added.returncode != 0:
+        raise ValueError(added.stderr.strip() or "git remote add failed")
+
+
+def push_workspace_branch(root: Path, branch: str, remote: str = "origin", commit_message: str | None = None, paths: list[str] | None = None, commit_changes: bool = True) -> dict[str, object]:
+    """Commit selected workspace changes and push one branch without a shell."""
+    branch = _validate_branch(branch)
+    remote = str(remote or "origin").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", remote):
+        raise ValueError("invalid Git remote name")
+    committed = None
+    if commit_changes:
+        selected = [str(path).strip() for path in (paths or []) if str(path).strip()]
+        if selected:
+            safe_paths = [safe_workspace_path(root, path).relative_to(root).as_posix() for path in selected]
+            add_args = ["git", "add", "--", *safe_paths]
+        else:
+            add_args = ["git", "add", "--all"]
+        added = _run(add_args, root, timeout=30)
+        if added.returncode != 0:
+            raise ValueError(added.stderr.strip() or "git add failed")
+        staged = _run(["git", "diff", "--cached", "--quiet"], root, timeout=30)
+        if staged.returncode == 0:
+            raise ValueError("no staged changes to publish")
+        message = str(commit_message or "Nightshift worker changes").strip().replace("\r", " ").replace("\n", " ")[:200]
+        if not message:
+            raise ValueError("commit message is required")
+        committed = _run(["git", "commit", "-m", message], root, timeout=60)
+        if committed.returncode != 0:
+            raise ValueError(committed.stderr.strip() or "git commit failed")
+    remote_url_result = _run(["git", "remote", "get-url", remote], root, timeout=15)
+    push_environment = os.environ.copy()
+    token = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
+    if token and remote_url_result.returncode == 0 and remote_url_result.stdout.strip().lower().startswith(("http://", "https://")):
+        encoded = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+        push_environment.update({
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.extraheader",
+            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {encoded}",
+            "GIT_TERMINAL_PROMPT": "0",
+        })
+    pushed = subprocess.run(["git", "push", remote, f"HEAD:refs/heads/{branch}"], cwd=root, capture_output=True, text=True, timeout=120, check=False, env=push_environment)
+    if pushed.returncode != 0:
+        raise ValueError(pushed.stderr.strip() or "git push failed")
+    return {"branch": branch, "remote": remote, "commit": committed.stdout.strip()[-2_000:] if committed else "", "push": pushed.stdout.strip()[-2_000:]}
 
 
 def run_workspace(
@@ -198,6 +324,7 @@ def run_workspace(
             stdout = str(exc.stdout or "")[-20_000:]
             stderr = f"test command timed out after {timeout_seconds}s"
     snapshot = git_snapshot(root)
+    secret_findings = scan_git_diff(snapshot["diff"])
     passed = returncode in (None, 0)
     return WorkspaceResult(
         workspace=str(root),
@@ -210,6 +337,7 @@ def run_workspace(
         status=snapshot["status"],
         branch=snapshot["branch"],
         passed=passed,
+        secret_findings=secret_findings,
     )
 
 
@@ -233,5 +361,7 @@ def prepare_pull_request(result: WorkspaceResult, title: str | None = None, body
         "remote_created": False,
         "pushed": False,
         "merged": False,
+        "secret_findings": result.secret_findings,
+        "publish_ready": result.passed and not result.secret_findings,
         "instructions": "Review the diff, commit locally, push the branch, then create the GitHub PR manually.",
     }

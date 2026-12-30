@@ -16,7 +16,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from .browser_worker import run_browser_check
-from .local_worker import LocalWorkerDisabled, WorkspacePathError, prepare_pull_request, run_workspace, workspace_root
+from .github import GitHubAPIError, GitHubConfigurationError, authorization_url as github_authorization_url, complete_oauth as github_complete_oauth, create_pull_request as github_create_pull_request, create_repository as github_create_repository, github_status as github_public_status, test_connection as github_test_connection
+from .local_worker import LocalWorkerDisabled, WorkspacePathError, add_git_remote, git_publish_snapshot, prepare_pull_request, push_workspace_branch, run_workspace, workspace_root
 from .reviewer import review_task
 from .store import add_activity, add_directive, advance_task, approve_task, claim_task, complete_task, create_task, factory_state, fail_task, get_proof, get_task, init_store, list_activities, list_pull_request_drafts, list_task_reviews, list_table, list_workspace_runs, read_settings, save_pull_request_draft, save_task_review, save_workspace_run, update_settings
 
@@ -186,6 +187,36 @@ class PullRequestPrepareRequest(WorkspaceRunRequest):
     body: str | None = Field(default=None, max_length=10_000)
 
 
+class GitHubPullRequestRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=256)
+    body: str | None = Field(default=None, max_length=65_536)
+    head: str | None = Field(default=None, max_length=255)
+    base: str | None = Field(default=None, max_length=255)
+    draft: bool = False
+    maintainer_can_modify: bool = True
+
+
+class GitHubPublishRequest(BaseModel):
+    workspace: str | None = Field(default=None, max_length=1_000)
+    repository: str | None = Field(default=None, max_length=255)
+    remote: str = Field(default="origin", min_length=1, max_length=64)
+    head: str | None = Field(default=None, max_length=255)
+    base: str | None = Field(default=None, max_length=255)
+    title: str | None = Field(default=None, max_length=256)
+    body: str | None = Field(default=None, max_length=65_536)
+    commit_message: str | None = Field(default=None, max_length=200)
+    paths: list[str] = Field(default_factory=list, max_length=200)
+    include_all_changes: bool = False
+    commit_changes: bool = True
+    push: bool = False
+    create_repository: bool = False
+    repository_private: bool = True
+    create_pr: bool = False
+    draft: bool = False
+    maintainer_can_modify: bool = True
+    confirmation: str | None = Field(default=None, max_length=32)
+
+
 @app.get("/api/health")
 async def health() -> dict[str, str]:
     settings = read_settings()
@@ -236,13 +267,18 @@ async def settings() -> dict[str, str]:
 @app.put("/api/settings", dependencies=[Depends(_write_dependency)])
 async def save_settings(payload: SettingsUpdate) -> dict[str, str]:
     _require_write_access()
-    values = {key: value for key, value in payload.values.items() if key in {"provider", "model", "base_url", "api_key", "factory_mode", "approval_policy", "worker_permission"}}
+    values = {key: value for key, value in payload.values.items() if key in {"provider", "model", "base_url", "api_key", "factory_mode", "approval_policy", "worker_permission", "workspace_path"}}
     if values.get("provider") and values["provider"] not in {"zhipu", "qwen", "custom"}:
         raise HTTPException(status_code=400, detail="unsupported provider")
     if values.get("approval_policy") and values["approval_policy"] not in {"sensitive_only", "all"}:
         raise HTTPException(status_code=400, detail="unsupported approval policy")
     if values.get("worker_permission") and values["worker_permission"] not in {"enabled", "disabled"}:
         raise HTTPException(status_code=400, detail="unsupported worker permission")
+    if "workspace_path" in values:
+        try:
+            workspace_root(values["workspace_path"] or None)
+        except WorkspacePathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     add_activity("System", "设置已更新")
     update_settings(values)
     return _public_settings()
@@ -253,11 +289,60 @@ async def worker_status() -> dict[str, object]:
     settings = read_settings()
     enabled = str(os.getenv("NIGHTSHIFT_LOCAL_WORKER_ENABLED", "")).lower() in {"1", "true", "yes", "on", "enabled", "granted"} or settings.get("worker_permission", "").lower() in {"1", "true", "yes", "on", "enabled", "granted"}
     try:
-        root = str(workspace_root())
+        root_path = workspace_root()
+        selected_path = workspace_root(settings.get("workspace_path") or None)
+        root, selected = str(root_path), str(selected_path)
         workspace_ok = True
     except WorkspacePathError:
-        root, workspace_ok = "", False
-    return {"enabled": enabled, "workspace": root, "workspace_ok": workspace_ok, "capabilities": ["browser_steps", "file_edits", "test_commands", "git_diff", "pr_draft"]}
+        root, selected, workspace_ok = "", "", False
+    capabilities = ["browser_steps", "file_edits", "test_commands", "git_diff", "pr_draft"]
+    try:
+        if github_public_status().get("configured"):
+            capabilities.append("github_pull_request")
+    except ValueError:
+        pass
+    return {"enabled": enabled, "workspace": selected, "workspace_root": root, "workspace_ok": workspace_ok, "capabilities": capabilities}
+
+
+@app.get("/api/workspaces")
+async def workspaces() -> dict[str, object]:
+    """List selectable folders below the configured workspace root."""
+    try:
+        root = workspace_root()
+    except WorkspacePathError as exc:
+        return {"root": "", "selected": "", "folders": [], "error": str(exc)}
+    selected = workspace_root(read_settings().get("workspace_path") or None)
+    folders = [{"path": str(root), "relative": ".", "name": root.name}]
+    ignored = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
+    for child in sorted(root.iterdir(), key=lambda item: item.name.lower()):
+        if child.is_dir() and child.name not in ignored:
+            folders.append({"path": str(child), "relative": child.relative_to(root).as_posix(), "name": child.name})
+    return {"root": str(root), "selected": str(selected), "folders": folders}
+
+
+@app.get("/api/github/status")
+async def github_status() -> dict[str, object]:
+    return github_public_status()
+
+
+@app.post("/api/github/test", dependencies=[Depends(_write_dependency)])
+async def github_test() -> dict[str, object]:
+    return await github_test_connection()
+
+
+@app.get("/api/github/authorize")
+async def github_authorize() -> dict[str, object]:
+    return github_authorization_url()
+
+
+@app.get("/api/github/oauth/callback")
+async def github_oauth_callback(code: str = "", state: str = "") -> dict[str, object]:
+    try:
+        return await github_complete_oauth(code, state)
+    except GitHubConfigurationError as exc:
+        return {"ok": False, "error": "github_oauth_config", "message": str(exc)}
+    except GitHubAPIError as exc:
+        return {"ok": False, "error": "github_api_error", "status_code": exc.status_code, "message": str(exc)}
 
 
 @app.get("/api/workspace/runs")
@@ -377,7 +462,9 @@ def _workspace_payload(payload: WorkspaceRunRequest) -> dict[str, object]:
     files = payload.files
     if isinstance(files, list):
         files = [item.model_dump() for item in files]
-    return {"files": files, "test_command": payload.test_command, "requested_workspace": payload.workspace, "timeout_seconds": payload.timeout_seconds, "settings": read_settings()}
+    settings = read_settings()
+    requested_workspace = payload.workspace or settings.get("workspace_path") or None
+    return {"files": files, "test_command": payload.test_command, "requested_workspace": requested_workspace, "timeout_seconds": payload.timeout_seconds, "settings": settings}
 
 
 @app.post("/api/workspace/edit", dependencies=[Depends(_write_dependency)])
@@ -448,6 +535,164 @@ async def pr_prepare(task_key: str, payload: PullRequestPrepareRequest) -> dict[
 async def prepare_pr(task_key: str, payload: PullRequestPrepareRequest) -> dict[str, Any]:
     """Compatibility alias for local PR draft preparation."""
     return await pr_prepare(task_key, payload)
+
+
+@app.post("/api/tasks/{task_key}/github/pr", dependencies=[Depends(_write_dependency)])
+async def github_pr(task_key: str, payload: GitHubPullRequestRequest) -> dict[str, Any]:
+    """Create a GitHub PR from a previously pushed branch.
+
+    This is the only route that creates a remote GitHub resource. It never
+    pushes local files and requires an explicit configured GitHub token.
+    """
+    task = get_task(task_key)
+    if not task:
+        return {"ok": False, "error": "task_not_found", "message": "Task not found."}
+    status = github_public_status()
+    if not status.get("configured"):
+        return {"ok": False, "error": "github_not_configured", "message": "Set GITHUB_TOKEN and GITHUB_REPOSITORY first."}
+    drafts = list_pull_request_drafts(task_key)
+    latest = drafts[0] if drafts else {}
+    title = (payload.title or str(latest.get("title", ""))).strip()
+    body = (payload.body if payload.body is not None else str(latest.get("body", ""))).strip()
+    head = (payload.head or str(latest.get("branch", ""))).strip()
+    base = (payload.base or str(latest.get("base", "")) or str(status.get("base_branch", "main"))).strip()
+    if not title or not head or not base:
+        return {"ok": False, "error": "invalid_pull_request", "message": "Create a PR draft first or provide title, head, and base."}
+    try:
+        result = await github_create_pull_request(
+            title=title,
+            body=body,
+            head=head,
+            base=base,
+            repository=str(status.get("repository", "")),
+            draft=payload.draft,
+            maintainer_can_modify=payload.maintainer_can_modify,
+        )
+    except GitHubConfigurationError as exc:
+        return {"ok": False, "error": "invalid_github_config", "message": str(exc)}
+    except GitHubAPIError as exc:
+        return {"ok": False, "error": "github_api_error", "status_code": exc.status_code, "message": str(exc)}
+    add_activity("Gatekeeper", f"{task['title']} GitHub PR #{result.get('number')} 已创建")
+    return {"ok": True, "task_key": task_key, "pull_request": result, "activity": list_activities()}
+
+
+def _truthy_environment(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on", "enabled"}
+
+
+def _remote_repository(remote: str) -> str:
+    value = str(remote or "").strip()
+    if value.startswith("git@") and ":" in value:
+        path = value.split(":", 1)[1]
+    else:
+        path = urlparse(value).path
+    path = path.strip("/").removesuffix(".git")
+    pieces = path.split("/")
+    return "/".join(pieces[-2:]) if len(pieces) >= 2 else ""
+
+
+def _github_clone_url(api_url: str, repository: str) -> str:
+    parsed = urlparse(api_url)
+    host = parsed.hostname or "github.com"
+    if host.lower() == "api.github.com":
+        host = "github.com"
+    return f"https://{host}/{repository}.git"
+
+
+@app.post("/api/tasks/{task_key}/github/publish", dependencies=[Depends(_write_dependency)])
+async def github_publish(task_key: str, payload: GitHubPublishRequest) -> dict[str, Any]:
+    """Optionally commit, push, create a repository, and open a GitHub PR.
+
+    Publishing is disabled by default. Every request must opt in through the
+    environment and send the literal ``PUBLISH`` confirmation. Secret-like
+    additions and mismatched Git remotes stop the operation before any remote
+    side effect.
+    """
+    if not _truthy_environment("GITHUB_PUBLISH_ENABLED"):
+        return {"ok": False, "error": "github_publish_disabled", "message": "Set GITHUB_PUBLISH_ENABLED=true to enable publishing."}
+    if payload.confirmation != "PUBLISH":
+        return {"ok": False, "error": "confirmation_required", "message": "Send confirmation=PUBLISH to publish."}
+    task = get_task(task_key)
+    if not task:
+        return {"ok": False, "error": "task_not_found", "message": "Task not found."}
+    status = github_public_status()
+    if not status.get("token_configured") or not status.get("api_url"):
+        return {"ok": False, "error": "github_not_configured", "message": "Set GITHUB_TOKEN and GITHUB_API_URL first."}
+    repository = (payload.repository or str(status.get("repository", ""))).strip().strip("/")
+    configured_repository = str(status.get("repository", "")).strip()
+    if not repository or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        return {"ok": False, "error": "invalid_repository", "message": "repository must use owner/name format."}
+    if configured_repository and configured_repository.lower() != repository.lower():
+        return {"ok": False, "error": "repository_mismatch", "message": "repository must match GITHUB_REPOSITORY."}
+    try:
+        root = workspace_root(payload.workspace)
+        snapshot = git_publish_snapshot(root)
+    except (WorkspacePathError, ValueError, OSError) as exc:
+        return {"ok": False, "error": "workspace_error", "message": str(exc)}
+    findings = [str(item) for item in snapshot.get("secret_findings", [])]
+    safe_snapshot = {key: value for key, value in snapshot.items() if key not in {"diff"}}
+    if findings:
+        return {"ok": False, "error": "secret_scan_failed", "secret_findings": findings, "workspace": safe_snapshot}
+    head = (payload.head or str(snapshot.get("branch", ""))).strip()
+    base = (payload.base or str(status.get("base_branch", "main"))).strip()
+    if not head:
+        return {"ok": False, "error": "branch_required", "message": "A checked-out branch is required."}
+    latest_draft = {}
+    if payload.create_pr:
+        drafts = list_pull_request_drafts(task_key)
+        latest_draft = drafts[0] if drafts else {}
+        pr_title = (payload.title or str(latest_draft.get("title", ""))).strip()
+        if not pr_title:
+            return {"ok": False, "error": "title_required", "message": "Provide title or create a PR draft first."}
+    if payload.push and payload.commit_changes and not payload.paths and not payload.include_all_changes:
+        return {"ok": False, "error": "paths_required", "message": "Provide paths or set include_all_changes=true before committing.", "workspace": safe_snapshot}
+    remote = str(snapshot.get("remote", ""))
+    if remote:
+        remote_repository = _remote_repository(remote)
+        if remote_repository and remote_repository.lower() != repository.lower():
+            return {"ok": False, "error": "remote_mismatch", "message": "origin does not match the configured GitHub repository.", "workspace": safe_snapshot}
+    elif not payload.create_repository and payload.push:
+        return {"ok": False, "error": "remote_missing", "message": "Add origin or set create_repository=true before pushing.", "workspace": safe_snapshot}
+    result: dict[str, Any] = {"workspace": safe_snapshot, "repository": repository, "branch": head}
+    try:
+        if payload.create_repository:
+            result["repository_result"] = await github_create_repository(
+                repository=repository,
+                description=f"Nightshift Factory task {task_key}",
+                private=payload.repository_private,
+            )
+            if not remote:
+                add_git_remote(root, _github_clone_url(str(status["api_url"]), repository), payload.remote)
+        if payload.push:
+            result["push_result"] = await asyncio.to_thread(
+                push_workspace_branch,
+                root,
+                head,
+                payload.remote,
+                payload.commit_message,
+                payload.paths,
+                payload.commit_changes,
+            )
+        if payload.create_pr:
+            title = (payload.title or str(latest_draft.get("title", ""))).strip()
+            body = (payload.body if payload.body is not None else str(latest_draft.get("body", ""))).strip()
+            result["pull_request"] = await github_create_pull_request(
+                title=title,
+                body=body,
+                head=head,
+                base=base,
+                repository=repository,
+                draft=payload.draft,
+                maintainer_can_modify=payload.maintainer_can_modify,
+            )
+    except GitHubConfigurationError as exc:
+        return {"ok": False, "error": "invalid_github_config", "message": str(exc), "workspace": safe_snapshot}
+    except GitHubAPIError as exc:
+        return {"ok": False, "error": "github_api_error", "status_code": exc.status_code, "message": str(exc), "workspace": safe_snapshot}
+    except (WorkspacePathError, ValueError, OSError) as exc:
+        return {"ok": False, "error": "publish_failed", "message": str(exc), "workspace": safe_snapshot}
+    add_activity("Gatekeeper", f"{task['title']} GitHub 发布流程已完成")
+    return {"ok": True, **result, "activity": list_activities()}
 
 
 @app.post("/api/command", dependencies=[Depends(_write_dependency)])

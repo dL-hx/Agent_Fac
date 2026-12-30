@@ -322,7 +322,7 @@ def factory_state() -> dict[str, object]:
 
 def seed_product_data(connection: sqlite3.Connection) -> None:
     now = datetime.now(timezone.utc).isoformat()
-    for key, value in [("provider", "zhipu"), ("model", "glm-4-flash"), ("base_url", "https://open.bigmodel.cn/api/paas/v4/chat/completions"), ("api_key", ""), ("factory_mode", "manual"), ("approval_policy", "sensitive_only"), ("worker_status", "offline"), ("worker_permission", "disabled")]:
+    for key, value in [("provider", "zhipu"), ("model", "glm-4-flash"), ("base_url", "https://open.bigmodel.cn/api/paas/v4/chat/completions"), ("api_key", ""), ("factory_mode", "manual"), ("approval_policy", "sensitive_only"), ("worker_status", "offline"), ("worker_permission", "disabled"), ("workspace_path", "")]:
         connection.execute("INSERT OR IGNORE INTO settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)", (key, value, now))
     if connection.execute("SELECT COUNT(*) FROM proofs").fetchone()[0] == 0:
         connection.executemany(
