@@ -8,6 +8,7 @@ import { CrewPage } from './pages/CrewPage'
 import { ProofsPage } from './pages/ProofsPage'
 import { RepositoriesPage } from './pages/RepositoriesPage'
 import { SettingsPage } from './pages/SettingsPage'
+import './task-execution.css'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
 const emptyState = { working: 0, waiting: 0, approved: 0, merged: 0, subtitle: 'Software factory · loading service state', lanes: [] }
@@ -29,6 +30,7 @@ export default function App() {
   const [command, setCommand] = useState('')
   const [commandStatus, setCommandStatus] = useState('idle')
   const [factoryState, setFactoryState] = useState(null)
+  const [notice, setNotice] = useState('')
   const tr = (zh, en) => lang === 'zh' ? zh : en
   const state = factoryState || emptyState
 
@@ -46,11 +48,29 @@ export default function App() {
       if (result.state) setFactoryState(result.state)
     } finally { setCommand(''); setShowCommand(false); setCommandStatus('idle') }
   }
-  async function advanceTask(taskKey) {
-    const response = await fetch(`${API_BASE}/api/tasks/${taskKey}/advance`, { method: 'POST' })
-    if (response.ok) { const result = await response.json(); if (result.state) setFactoryState(result.state) }
+  async function advanceTask(taskKey, lane) {
+    const action = lane === 'Ready' ? 'approve' : 'execute'
+    const response = await fetch(`${API_BASE}/api/tasks/${taskKey}/${action}`, { method: 'POST' })
+    const result = await response.json()
+    if (result.state) setFactoryState(result.state)
+    setNotice(result.ok ? (action === 'approve' ? tr('任务已审批并发货。', 'Task approved and shipped.') : tr('执行完成，等待审批。', 'Execution completed. Waiting for approval.')) : (result.message || tr('操作失败。', 'Action failed.')))
+    setTimeout(() => setNotice(''), 2600)
+  }
+  async function executeTask(taskKey) {
+    const response = await fetch(`${API_BASE}/api/tasks/${taskKey}/execute`, { method: 'POST' })
+    const result = await response.json()
+    if (result.state) setFactoryState(result.state)
+    setNotice(result.ok ? tr('任务执行完成，等待审批。', 'Execution completed. Waiting for approval.') : (result.message || tr('任务执行失败。', 'Execution failed.')))
+    setTimeout(() => setNotice(''), 2600)
+  }
+  async function approveTask(taskKey) {
+    const response = await fetch(`${API_BASE}/api/tasks/${taskKey}/approve`, { method: 'POST' })
+    const result = await response.json()
+    if (result.state) setFactoryState(result.state)
+    setNotice(result.ok ? tr('任务已审批并发货。', 'Task approved and shipped.') : (result.message || tr('审批失败。', 'Approval failed.')))
+    setTimeout(() => setNotice(''), 2600)
   }
 
   const content = route === 'factory' ? <FactoryMap state={state} openCommand={() => setShowCommand(true)} onAdvanceTask={advanceTask} tr={tr} /> : route === 'activity' ? <ActivityPage tr={tr} /> : route === 'proofs' ? <ProofsPage tr={tr} /> : route === 'repositories' ? <RepositoriesPage tr={tr} /> : route === 'crew' ? <CrewPage tr={tr} /> : <SettingsPage tr={tr} />
-  return <div className="app-shell"><Sidebar route={route} onNavigate={navigate} tr={tr} /><main className="main-content"><header className="topbar"><div className="product-header"><span className="window-dots"><i /><i /><i /></span><div className="product-name">OpenBOT</div><span className="product-url">openbot.run</span></div><div className="top-actions"><div className="search"><Search size={14} /><span>{tr('搜索', 'Search')}</span><kbd>⌘K</kbd></div><button className="language-toggle" onClick={() => setLang(value => value === 'zh' ? 'en' : 'zh')}><span className={lang === 'zh' ? 'selected' : ''}>中</span><span>/</span><span className={lang === 'en' ? 'selected' : ''}>EN</span></button><button className="icon-button"><MessageSquare size={16} /></button><button className="user-button"><span className="user-avatar">LT</span><ChevronDown size={14} /></button></div></header><div className="factory-toolbar"><div className="toolbar-tabs"><button className="toolbar-tab active">{routeLabel(route, tr)}</button></div><div className="toolbar-meta"><span>{tr('3 个来源', '3 sources')}</span><span>⌘</span><span>{tr('按计划运行', 'On a schedule')}</span><span className="night-clock">☾ 04:30</span></div></div>{content}</main>{showCommand && <CommandModal command={command} setCommand={setCommand} onClose={() => setShowCommand(false)} onSubmit={submitCommand} status={commandStatus} tr={tr} />}</div>
+  return <div className="app-shell"><Sidebar route={route} onNavigate={navigate} tr={tr} /><main className="main-content"><header className="topbar"><div className="product-header"><span className="window-dots"><i /><i /><i /></span><div className="product-name">OpenBOT</div><span className="product-url">openbot.run</span></div><div className="top-actions"><div className="search"><Search size={14} /><span>{tr('搜索', 'Search')}</span><kbd>⌘K</kbd></div><button className="language-toggle" onClick={() => setLang(value => value === 'zh' ? 'en' : 'zh')}><span className={lang === 'zh' ? 'selected' : ''}>中</span><span>/</span><span className={lang === 'en' ? 'selected' : ''}>EN</span></button><button className="icon-button"><MessageSquare size={16} /></button><button className="user-button"><span className="user-avatar">LT</span><ChevronDown size={14} /></button></div></header><div className="factory-toolbar"><div className="toolbar-tabs"><button className="toolbar-tab active">{routeLabel(route, tr)}</button></div><div className="toolbar-meta"><span>{tr('3 个来源', '3 sources')}</span><span>⌘</span><span>{tr('按计划运行', 'On a schedule')}</span><span className="night-clock">☾ 04:30</span></div></div>{route === 'factory' ? <FactoryMap state={state} openCommand={() => setShowCommand(true)} onAdvanceTask={advanceTask} onExecuteTask={executeTask} onApproveTask={approveTask} tr={tr} /> : content}</main>{showCommand && <CommandModal command={command} setCommand={setCommand} onClose={() => setShowCommand(false)} onSubmit={submitCommand} status={commandStatus} tr={tr} />}{notice && <div className="toast"><span className="toast-mark">✓</span>{notice}</div>}</div>
 }

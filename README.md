@@ -6,6 +6,8 @@ The target interaction model follows [CopilotKit/OpenBot](https://github.com/Cop
 
 The first product slice now includes routed Software factory, Activity, Proofs, Repositories, Crew, and Settings pages. Settings supports Zhipu, Qwen, and custom OpenAI-compatible providers with a configurable model, base URL, and local API key. The command planner uses the active provider to split work into persisted tasks.
 
+The backend uses Alembic migrations under `backend/alembic`. A task can be executed through the configured provider, produces an execution result and Proof, then waits in Ready for an explicit approval before moving to Shipped. Missing credentials, provider failures, and invalid task transitions stay visible as failed service state.
+
 ## Run
 
 Create or activate the isolated Python environment first.

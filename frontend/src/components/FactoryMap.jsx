@@ -24,7 +24,7 @@ const cn = {
   waitingExecution: '\u7b49\u5f85\u670d\u52a1\u7aef\u6267\u884c',
 }
 
-export function FactoryMap({ state, openCommand, onAdvanceTask, tr }) {
+export function FactoryMap({ state, openCommand, onAdvanceTask, onExecuteTask, onApproveTask, tr }) {
   return <>
     <section className="hero-row"><div><div className="eyebrow"><span className="status-dot stopped" />{tr(cn.stopped, 'FACTORY STOPPED')}</div><h1>OpenBOT<span className="slash"> / </span><span>{tr(cn.factory, 'software factory')}</span></h1><p className="subtitle">{state.subtitle}</p></div><div className="hero-actions"><button className="primary-button" onClick={openCommand}><Command size={15} />{tr(cn.submit, 'Submit work')}</button></div></section>
     <section className="metric-strip"><Metric label={tr(cn.shipped, 'Shipped')} value={state.merged} trend={tr(cn.source, 'from service')} icon={<GitPullRequest size={16} />} /><Metric label={tr(cn.working, 'Working')} value={state.working} trend={tr(cn.noWorker, 'no worker process')} icon={<Bot size={16} />} /><Metric label={tr(cn.approve, 'To approve')} value={state.waiting} trend={tr(cn.needYou, 'need you')} icon={<ShieldCheck size={16} />} /><Metric label={tr(cn.moved, 'Cards moved')} value="-" trend={tr(cn.waiting, 'awaiting executor')} icon={<Gauge size={16} />} /></section>

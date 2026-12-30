@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from .store import add_activity, add_directive, advance_task, create_task, factory_state, init_store, list_activities, list_table, read_settings, update_settings
+from .store import add_activity, add_directive, advance_task, approve_task, claim_task, complete_task, create_task, factory_state, fail_task, init_store, list_activities, list_table, read_settings, update_settings
 
 load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -146,6 +146,44 @@ async def advance(task_key: str) -> dict[str, Any]:
     if not task:
         return {"ok": False, "message": "任务不存在"}
     add_activity(task["role"], f"{task['title']} 已进入 {task['lane']}")
+    return {"ok": True, "task": task, "state": factory_state(), "activity": list_activities()}
+
+
+@app.post("/api/tasks/{task_key}/execute")
+async def execute(task_key: str) -> dict[str, Any]:
+    settings = read_settings()
+    provider = settings.get("provider") or os.getenv("MODEL_PROVIDER", "zhipu")
+    api_key = settings.get("api_key") or os.getenv("ZHIPUAI_API_KEY") or os.getenv("QWEN_API_KEY")
+    if not api_key:
+        task = fail_task(task_key, "未配置模型 API Key")
+        if task:
+            add_activity("Gatekeeper", f"{task['title']} 执行失败：未配置模型 Key")
+        return {"ok": False, "message": "未配置模型 API Key", "state": factory_state(), "activity": list_activities()}
+    task = claim_task(task_key)
+    if not task:
+        return {"ok": False, "message": "任务不在可执行阶段", "state": factory_state(), "activity": list_activities()}
+    url = settings.get("base_url") or provider_base_url(provider)
+    model = settings.get("model") or "glm-4-flash"
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(url, headers={"Authorization": f"Bearer {api_key}"}, json={"model": model, "temperature": 0.1, "messages": [{"role": "system", "content": "你是 OpenBOT 工厂执行 Agent。返回简短的执行结果和验证摘要，不要声称未执行的操作已经完成。"}, {"role": "user", "content": f"执行任务：{task['title']}。角色：{task['role']}。请给出实际可验证的执行计划和当前结果。"}]})
+            response.raise_for_status()
+        content = response.json()["choices"][0]["message"]["content"]
+        completed = complete_task(task_key, content)
+        add_activity(task["role"], f"{task['title']} 执行完成，等待审批")
+        return {"ok": True, "provider": provider, "model": model, "task": completed, "state": factory_state(), "activity": list_activities()}
+    except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
+        failed = fail_task(task_key, type(exc).__name__)
+        add_activity("Gatekeeper", f"{task['title']} 执行失败")
+        return {"ok": False, "message": f"执行失败：{type(exc).__name__}", "task": failed, "state": factory_state(), "activity": list_activities()}
+
+
+@app.post("/api/tasks/{task_key}/approve")
+async def approve(task_key: str) -> dict[str, Any]:
+    task = approve_task(task_key)
+    if not task:
+        return {"ok": False, "message": "任务未完成验证，不能发货", "state": factory_state(), "activity": list_activities()}
+    add_activity("Lead", f"{task['title']} 已审批并发货")
     return {"ok": True, "task": task, "state": factory_state(), "activity": list_activities()}
 
 

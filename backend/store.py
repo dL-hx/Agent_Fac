@@ -15,6 +15,10 @@ def _connect() -> sqlite3.Connection:
 
 
 def init_store() -> None:
+    from .migrate import upgrade
+
+    os.environ["NIGHTSHIFT_DB_URL"] = f"sqlite:///{DB_PATH.as_posix()}"
+    upgrade()
     with _connect() as connection:
         connection.executescript(
             """
@@ -133,7 +137,7 @@ def seed_tasks(connection: sqlite3.Connection) -> None:
 
 def list_tasks() -> list[dict[str, str]]:
     with _connect() as connection:
-        rows = connection.execute("SELECT task_key, title, role, risk, lane FROM tasks ORDER BY updated_at DESC, task_key").fetchall()
+        rows = connection.execute("SELECT task_key, title, role, risk, lane, execution_status, execution_result, execution_error FROM tasks ORDER BY updated_at DESC, task_key").fetchall()
     return [dict(row) for row in rows]
 
 
@@ -145,8 +149,51 @@ def advance_task(task_key: str) -> dict[str, str] | None:
             return None
         next_lane = order[row["lane"]]
         now = datetime.now(timezone.utc).isoformat()
-        connection.execute("UPDATE tasks SET lane = ?, updated_at = ? WHERE task_key = ?", (next_lane, now, task_key))
-        return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": next_lane}
+        connection.execute("UPDATE tasks SET lane = ?, updated_at = ?, execution_status = CASE WHEN ? = 'Working' THEN 'manual' ELSE execution_status END WHERE task_key = ?", (next_lane, now, next_lane, task_key))
+        return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": next_lane, "execution_status": "manual" if next_lane == "Working" else "pending"}
+
+
+def claim_task(task_key: str) -> dict[str, str] | None:
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as connection:
+        row = connection.execute("SELECT task_key, title, role, risk, lane FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
+        if not row or row["lane"] not in {"Todo", "Working"}:
+            return None
+        connection.execute("UPDATE tasks SET lane = 'Working', execution_status = 'running', execution_error = '', updated_at = ? WHERE task_key = ?", (now, task_key))
+        return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": "Working", "execution_status": "running"}
+
+
+def complete_task(task_key: str, result: str) -> dict[str, str] | None:
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as connection:
+        row = connection.execute("SELECT task_key, title, role, risk, lane FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
+        if not row:
+            return None
+        connection.execute("UPDATE tasks SET lane = 'Ready', execution_status = 'succeeded', execution_result = ?, execution_error = '', updated_at = ? WHERE task_key = ?", (result[:1000], now, task_key))
+        proof_key = f"proof-{task_key}"
+        connection.execute("INSERT OR REPLACE INTO proofs (proof_key, task_key, title, agent, status, result, video_url, created_at) VALUES (?, ?, ?, ?, 'passed', ?, '', ?)", (proof_key, task_key, row["title"], row["role"], result[:500], now))
+        return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": "Ready", "execution_status": "succeeded", "execution_result": result[:1000]}
+
+
+def fail_task(task_key: str, error: str) -> dict[str, str] | None:
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as connection:
+        row = connection.execute("SELECT task_key, title, role, risk, lane FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
+        if not row:
+            return None
+        connection.execute("UPDATE tasks SET lane = 'Todo', execution_status = 'failed', execution_error = ?, updated_at = ? WHERE task_key = ?", (error[:1000], now, task_key))
+        connection.execute("INSERT OR REPLACE INTO proofs (proof_key, task_key, title, agent, status, result, video_url, created_at) VALUES (?, ?, ?, ?, 'failed', ?, '', ?)", (f"proof-{task_key}", task_key, row["title"], row["role"], error[:500], now))
+        return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": "Todo", "execution_status": "failed", "execution_error": error[:1000]}
+
+
+def approve_task(task_key: str) -> dict[str, str] | None:
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as connection:
+        row = connection.execute("SELECT task_key, title, role, risk, lane, execution_status FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
+        if not row or row["lane"] != "Ready":
+            return None
+        connection.execute("UPDATE tasks SET lane = 'Shipped', updated_at = ? WHERE task_key = ?", (now, task_key))
+        return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": "Shipped", "execution_status": row["execution_status"]}
 
 
 def create_task(title: str, role: str = "Builder", risk: str = "medium") -> dict[str, str]:
@@ -165,7 +212,7 @@ def factory_state() -> dict[str, object]:
     tasks = list_tasks()
     lanes = []
     for lane_name in ("Todo", "Working", "Ready", "Shipped"):
-        cards = [[task["title"], task["role"], task["risk"], task["task_key"]] for task in tasks if task["lane"] == lane_name]
+        cards = [[task["title"], task["role"], task["risk"], task["task_key"], task.get("execution_status", "pending"), task.get("execution_error", "")] for task in tasks if task["lane"] == lane_name]
         lanes.append({"name": lane_name, "cards": cards})
     return {
         "working": 0,

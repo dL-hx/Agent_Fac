@@ -37,3 +37,16 @@ def test_product_catalogs_and_provider_validation() -> None:
     response = client.post("/api/providers/test", json={"provider": "qwen", "model": "qwen-plus", "api_key": ""})
     assert response.status_code == 200
     assert response.json()["ok"] is False
+
+
+def test_execution_stays_failed_without_provider(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("ZHIPUAI_API_KEY", raising=False)
+    monkeypatch.delenv("QWEN_API_KEY", raising=False)
+    store.DB_PATH = tmp_path / "execution-test.db"
+    store.init_store()
+
+    response = client.post("/api/tasks/0408/execute")
+
+    assert response.status_code == 200
+    assert response.json()["ok"] is False
+    assert any(card[3] == "0408" for lane in response.json()["state"]["lanes"] for card in lane["cards"])
