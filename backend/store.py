@@ -153,17 +153,18 @@ def advance_task(task_key: str) -> dict[str, str] | None:
         return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": next_lane, "execution_status": "manual" if next_lane == "Working" else "pending"}
 
 
-def claim_task(task_key: str) -> dict[str, str] | None:
+def claim_task(task_key: str, allow_ready: bool = False) -> dict[str, str] | None:
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
         row = connection.execute("SELECT task_key, title, role, risk, lane FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
-        if not row or row["lane"] not in {"Todo", "Working"}:
+        allowed_lanes = {"Todo", "Working", "Ready"} if allow_ready else {"Todo", "Working"}
+        if not row or row["lane"] not in allowed_lanes:
             return None
         connection.execute("UPDATE tasks SET lane = 'Working', execution_status = 'running', execution_error = '', updated_at = ? WHERE task_key = ?", (now, task_key))
         return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": "Working", "execution_status": "running"}
 
 
-def complete_task(task_key: str, result: str) -> dict[str, str] | None:
+def complete_task(task_key: str, result: str, video_url: str = "") -> dict[str, str] | None:
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
         row = connection.execute("SELECT task_key, title, role, risk, lane FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
@@ -171,8 +172,14 @@ def complete_task(task_key: str, result: str) -> dict[str, str] | None:
             return None
         connection.execute("UPDATE tasks SET lane = 'Ready', execution_status = 'succeeded', execution_result = ?, execution_error = '', updated_at = ? WHERE task_key = ?", (result[:1000], now, task_key))
         proof_key = f"proof-{task_key}"
-        connection.execute("INSERT OR REPLACE INTO proofs (proof_key, task_key, title, agent, status, result, video_url, created_at) VALUES (?, ?, ?, ?, 'passed', ?, '', ?)", (proof_key, task_key, row["title"], row["role"], result[:500], now))
+        connection.execute("INSERT OR REPLACE INTO proofs (proof_key, task_key, title, agent, status, result, video_url, created_at) VALUES (?, ?, ?, ?, 'passed', ?, ?, ?)", (proof_key, task_key, row["title"], row["role"], result[:500], video_url, now))
         return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": "Ready", "execution_status": "succeeded", "execution_result": result[:1000]}
+
+
+def get_proof(proof_key: str) -> dict[str, object] | None:
+    with _connect() as connection:
+        row = connection.execute("SELECT * FROM proofs WHERE proof_key = ?", (proof_key,)).fetchone()
+    return dict(row) if row else None
 
 
 def fail_task(task_key: str, error: str) -> dict[str, str] | None:

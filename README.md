@@ -8,6 +8,8 @@ The first product slice now includes routed Software factory, Activity, Proofs, 
 
 The backend uses Alembic migrations under `backend/alembic`. A task can be executed through the configured provider, produces an execution result and Proof, then waits in Ready for an explicit approval before moving to Shipped. Missing credentials, provider failures, and invalid task transitions stay visible as failed service state.
 
+Browser verification uses the local Playwright Worker in `backend/browser_worker.py`. It opens `BROWSER_WORKER_URL` in a real Chromium context, checks the page, saves screenshot evidence, and links that evidence to the Proof record. When ffmpeg is available it can also record WebM video. The default setup does not require Docker.
+
 ## Run
 
 Create or activate the isolated Python environment first.

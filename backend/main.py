@@ -7,9 +7,11 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from .store import add_activity, add_directive, advance_task, approve_task, claim_task, complete_task, create_task, factory_state, fail_task, init_store, list_activities, list_table, read_settings, update_settings
+from .browser_worker import run_browser_check
+from .store import add_activity, add_directive, advance_task, approve_task, claim_task, complete_task, create_task, factory_state, fail_task, get_proof, init_store, list_activities, list_table, read_settings, update_settings
 
 load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -104,6 +106,17 @@ async def proofs() -> list[dict[str, object]]:
     return list_table("proofs")
 
 
+@app.get("/api/proofs/{proof_key}/video")
+async def proof_video(proof_key: str) -> FileResponse:
+    proof = get_proof(proof_key)
+    if not proof or not proof.get("video_url") or not os.path.exists(str(proof["video_url"])):
+        return JSONResponse(status_code=404, content={"message": "Proof video not found"})
+    path = str(proof["video_url"])
+    media_type = "image/png" if path.lower().endswith(".png") else "video/webm"
+    filename = f"{proof_key}.png" if media_type == "image/png" else f"{proof_key}.webm"
+    return FileResponse(path=path, media_type=media_type, filename=filename)
+
+
 @app.get("/api/repositories")
 async def repositories() -> list[dict[str, object]]:
     return list_table("repositories")
@@ -185,6 +198,22 @@ async def approve(task_key: str) -> dict[str, Any]:
         return {"ok": False, "message": "任务未完成验证，不能发货", "state": factory_state(), "activity": list_activities()}
     add_activity("Lead", f"{task['title']} 已审批并发货")
     return {"ok": True, "task": task, "state": factory_state(), "activity": list_activities()}
+
+
+@app.post("/api/tasks/{task_key}/browser-execute")
+async def browser_execute(task_key: str) -> dict[str, Any]:
+    task = claim_task(task_key, allow_ready=True)
+    if not task:
+        return {"ok": False, "message": "任务不在可验证阶段", "state": factory_state(), "activity": list_activities()}
+    try:
+        result = await run_browser_check(task_key, task["title"])
+        completed = complete_task(task_key, result["summary"], result.get("video_path", ""))
+        add_activity("App tester", f"{task['title']} 浏览器验证完成")
+        return {"ok": True, "task": completed, "state": factory_state(), "activity": list_activities()}
+    except Exception as exc:
+        failed = fail_task(task_key, f"浏览器验证失败：{type(exc).__name__}")
+        add_activity("App tester", f"{task['title']} 浏览器验证失败")
+        return {"ok": False, "message": str(exc), "task": failed, "state": factory_state(), "activity": list_activities()}
 
 
 @app.post("/api/command")

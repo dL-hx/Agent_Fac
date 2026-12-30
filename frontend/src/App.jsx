@@ -48,8 +48,8 @@ export default function App() {
       if (result.state) setFactoryState(result.state)
     } finally { setCommand(''); setShowCommand(false); setCommandStatus('idle') }
   }
-  async function advanceTask(taskKey, lane) {
-    const action = lane === 'Ready' ? 'approve' : 'execute'
+  async function advanceTask(taskKey, lane, mode = 'normal') {
+    const action = mode === 'browser' ? 'browser-execute' : lane === 'Ready' ? 'approve' : 'execute'
     const response = await fetch(`${API_BASE}/api/tasks/${taskKey}/${action}`, { method: 'POST' })
     const result = await response.json()
     if (result.state) setFactoryState(result.state)
