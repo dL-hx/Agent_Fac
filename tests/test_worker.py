@@ -68,3 +68,15 @@ def test_workspace_path_cannot_escape(monkeypatch, tmp_path) -> None:
     assert response.status_code == 200
     assert response.json()['error'] == 'workspace_error'
     assert not (tmp_path / 'outside.txt').exists()
+
+
+def test_workspace_rejects_unapproved_shell_commands(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv('NIGHTSHIFT_LOCAL_WORKER_ENABLED', '1')
+    monkeypatch.setenv('NIGHTSHIFT_WORKSPACE_ROOT', str(make_repo(tmp_path)))
+    store.DB_PATH = tmp_path / 'command.db'
+    store.init_store()
+
+    response = client.post('/api/workspace/edit', json={'test_command': 'powershell -Command "Write-Output unsafe"'})
+
+    assert response.status_code == 200
+    assert response.json()['error'] == 'workspace_error'

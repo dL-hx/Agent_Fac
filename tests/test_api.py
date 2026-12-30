@@ -50,3 +50,29 @@ def test_execution_stays_failed_without_provider(monkeypatch, tmp_path) -> None:
     assert response.status_code == 200
     assert response.json()["ok"] is False
     assert any(card[3] == "0408" for lane in response.json()["state"]["lanes"] for card in lane["cards"])
+
+
+def test_settings_redacts_api_key_and_ready_cannot_bypass_review(tmp_path) -> None:
+    store.DB_PATH = tmp_path / "security-test.db"
+    store.init_store()
+    store.update_settings({"api_key": "secret-value", "approval_policy": "all"})
+
+    settings = client.get("/api/settings").json()
+    assert settings["api_key"] == ""
+    assert settings["api_key_configured"] == "true"
+
+    response = client.post("/api/tasks/0401/approve")
+    assert response.json()["ok"] is False
+    assert any(card[3] == "0401" and card[4] != "Shipped" for lane in response.json()["state"]["lanes"] for card in lane["cards"])
+
+
+def test_write_routes_require_token_when_configured(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("NIGHTSHIFT_API_TOKEN", "expected-token")
+    monkeypatch.delenv("ZHIPUAI_API_KEY", raising=False)
+    monkeypatch.delenv("QWEN_API_KEY", raising=False)
+    store.DB_PATH = tmp_path / "auth.db"
+    store.init_store()
+    denied = client.post("/api/command", json={"command": "blocked"})
+    allowed = client.post("/api/command", headers={"Authorization": "Bearer expected-token"}, json={"command": "allowed"})
+    assert denied.status_code == 401
+    assert allowed.status_code == 200

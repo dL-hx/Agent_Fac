@@ -2,6 +2,7 @@ import os
 import subprocess
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 from playwright.async_api import async_playwright
 
 
@@ -22,12 +23,17 @@ def default_browser_steps(title: str) -> list[dict[str, Any]]:
     ]
 
 
-async def _run_step(page: Any, step: dict[str, Any], target_url: str) -> str:
+async def _run_step(page: Any, step: dict[str, Any], target_url: str, proof_dir: Path) -> str:
     action = str(step.get("action", "")).strip().lower()
     selector = step.get("selector")
     timeout = int(step.get("timeout", 10_000))
     if action == "goto":
         url = str(step.get("url") or target_url)
+        target_host = (urlparse(target_url).hostname or "").lower()
+        requested_host = (urlparse(url).hostname or "").lower()
+        allowed_hosts = {target_host, *{item.strip().lower() for item in os.getenv("BROWSER_ALLOWED_HOSTS", "").split(",") if item.strip()}}
+        if not requested_host or requested_host not in allowed_hosts:
+            raise ValueError("browser navigation host is not allowed")
         response = await page.goto(url, wait_until="networkidle", timeout=30_000)
         if response is None or not response.ok:
             raise RuntimeError(f"browser navigation failed: {response.status if response else 'no response'}")
@@ -72,11 +78,15 @@ async def _run_step(page: Any, step: dict[str, Any], target_url: str) -> str:
         await page.wait_for_timeout(max(0, min(int(step.get("milliseconds", 250)), 30_000)))
         return "waited"
     if action == "screenshot":
-        path = str(step.get("path", ""))
-        if not path:
-            raise ValueError("screenshot requires path")
-        await page.screenshot(path=path, full_page=bool(step.get("full_page", False)))
-        return f"screenshot {path}"
+        requested = str(step.get("path", "")).strip()
+        path = (proof_dir / requested).resolve() if requested else (proof_dir / "step.png").resolve()
+        try:
+            path.relative_to(proof_dir.resolve())
+        except ValueError as exc:
+            raise ValueError("screenshot path must stay inside proof directory") from exc
+        path.parent.mkdir(parents=True, exist_ok=True)
+        await page.screenshot(path=str(path), full_page=bool(step.get("full_page", False)))
+        return f"screenshot {path.name}"
     raise ValueError(f"unsupported browser action: {action}")
 
 
@@ -95,7 +105,7 @@ async def run_browser_check(task_key: str, title: str, steps: list[dict[str, Any
         browser = await playwright.chromium.launch(headless=True, executable_path=executable)
         project_ffmpeg = Path(__file__).resolve().parent.parent / "tools" / "ffmpeg.exe"
         ffmpeg_path = Path(os.getenv("BROWSER_FFMPEG_PATH", str(project_ffmpeg)))
-        context_options = {"viewport": {"width": 1440, "height": 900}}
+        context_options = {"viewport": {"width": 1440, "height": 900}, "record_video_dir": str(video_dir)}
         context = await browser.new_context(**context_options)
         page = await context.new_page()
         video = None
@@ -107,7 +117,7 @@ async def run_browser_check(task_key: str, title: str, steps: list[dict[str, Any
                 configured_steps = [{"action": "goto", "url": target_url}, *configured_steps]
             step_results: list[str] = []
             for step in configured_steps:
-                step_results.append(await _run_step(page, step, target_url))
+                step_results.append(await _run_step(page, step, target_url, video_dir))
             title_text = await page.title()
             body_text = await page.locator("body").inner_text()
             if not body_text.strip():

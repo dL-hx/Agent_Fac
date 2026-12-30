@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import shlex
+import re
 import difflib
 from dataclasses import dataclass
 from pathlib import Path
@@ -69,8 +71,12 @@ def local_worker_enabled(settings: dict[str, str] | None = None) -> bool:
 
 
 def workspace_root(requested: str | None = None) -> Path:
-    root = Path(requested or os.getenv("NIGHTSHIFT_WORKSPACE_ROOT") or Path(__file__).resolve().parent.parent)
-    root = root.expanduser().resolve()
+    configured = Path(os.getenv("NIGHTSHIFT_WORKSPACE_ROOT") or Path(__file__).resolve().parent.parent).expanduser().resolve()
+    root = Path(requested).expanduser().resolve() if requested else configured
+    try:
+        root.relative_to(configured)
+    except ValueError as exc:
+        raise WorkspacePathError("requested workspace must stay inside NIGHTSHIFT_WORKSPACE_ROOT") from exc
     if not root.exists() or not root.is_dir():
         raise WorkspacePathError(f"workspace does not exist: {root}")
     return root
@@ -157,15 +163,23 @@ def run_workspace(
     root = workspace_root(requested_workspace)
     edited = apply_file_edits(root, files)
     command = str(test_command or os.getenv("NIGHTSHIFT_TEST_COMMAND", "")).strip()
+    if not edited and not command:
+        raise ValueError("provide at least one file edit or test command")
     returncode: int | None = None
     stdout = ""
     stderr = ""
     if command:
+        allowed_prefix = re.compile(r"^(python(?:\.exe)?|py|pytest|npm(?:\.cmd)?|pnpm(?:\.cmd)?|yarn(?:\.cmd)?|node(?:\.exe)?)\b", re.IGNORECASE)
+        if not allowed_prefix.match(command):
+            raise ValueError("test command must start with an approved executable")
+        try:
+            argv = shlex.split(command, posix=True)
+        except ValueError as exc:
+            raise ValueError("invalid test command quoting") from exc
         try:
             completed = subprocess.run(
-                command,
+                argv,
                 cwd=root,
-                shell=True,
                 capture_output=True,
                 text=True,
                 timeout=max(1, min(int(timeout_seconds), 600)),

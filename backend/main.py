@@ -2,11 +2,13 @@ import os
 import json
 import logging
 import re
+import ipaddress
+from urllib.parse import urlparse
 from typing import Any
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -37,6 +39,48 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _require_write_access(authorization: str | None = None, x_api_key: str | None = None) -> None:
+    """Require a deployment token when one is configured."""
+    expected = os.getenv("NIGHTSHIFT_API_TOKEN", "").strip()
+    if not expected:
+        return
+    supplied = (authorization or "").removeprefix("Bearer ").strip() or (x_api_key or "").strip()
+    if supplied != expected:
+        raise HTTPException(status_code=401, detail="authentication required")
+
+
+def _write_dependency(authorization: str | None = Header(default=None), x_api_key: str | None = Header(default=None)) -> None:
+    _require_write_access(authorization, x_api_key)
+
+
+def _public_settings() -> dict[str, str]:
+    values = read_settings()
+    values["api_key_configured"] = "true" if values.get("api_key") else "false"
+    values["api_key"] = ""
+    return values
+
+
+def _validate_provider_url(provider: str, url: str | None) -> str:
+    expected = provider_base_url(provider)
+    target = (url or expected).strip()
+    if provider not in {"zhipu", "qwen", "custom"}:
+        raise HTTPException(status_code=400, detail="unsupported provider")
+    if not target:
+        raise HTTPException(status_code=400, detail="custom provider requires base_url")
+    parsed = urlparse(target)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="provider base_url must be an HTTP(S) URL")
+    hostname = parsed.hostname.lower()
+    try:
+        address = ipaddress.ip_address(hostname)
+        private = address.is_private or address.is_loopback or address.is_link_local
+    except ValueError:
+        private = hostname in {"localhost", "localhost.localdomain"} or hostname.endswith(".local")
+    if private and os.getenv("ALLOW_PRIVATE_PROVIDER", "").lower() not in {"1", "true", "yes"}:
+        raise HTTPException(status_code=400, detail="private provider hosts require explicit opt-in")
+    return target
 
 
 class CommandRequest(BaseModel):
@@ -75,6 +119,8 @@ class FactoryState(BaseModel):
     merged: int
     subtitle: str
     lanes: list[dict[str, Any]]
+    cards_moved: int = 0
+    worker_enabled: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -124,7 +170,8 @@ class PullRequestPrepareRequest(WorkspaceRunRequest):
 
 @app.get("/api/health")
 async def health() -> dict[str, str]:
-    return {"status": "ok", "model": "glm-4-flash"}
+    settings = read_settings()
+    return {"status": "ok", "provider": settings.get("provider", "zhipu"), "model": settings.get("model", "glm-4-flash")}
 
 
 @app.get("/api/activity", response_model=list[ActivityItem])
@@ -165,14 +212,22 @@ async def crew() -> list[dict[str, object]]:
 
 @app.get("/api/settings")
 async def settings() -> dict[str, str]:
-    return read_settings()
+    return _public_settings()
 
 
-@app.put("/api/settings")
+@app.put("/api/settings", dependencies=[Depends(_write_dependency)])
 async def save_settings(payload: SettingsUpdate) -> dict[str, str]:
+    _require_write_access()
     values = {key: value for key, value in payload.values.items() if key in {"provider", "model", "base_url", "api_key", "factory_mode", "approval_policy", "worker_permission"}}
+    if values.get("provider") and values["provider"] not in {"zhipu", "qwen", "custom"}:
+        raise HTTPException(status_code=400, detail="unsupported provider")
+    if values.get("approval_policy") and values["approval_policy"] not in {"sensitive_only", "all"}:
+        raise HTTPException(status_code=400, detail="unsupported approval policy")
+    if values.get("worker_permission") and values["worker_permission"] not in {"enabled", "disabled"}:
+        raise HTTPException(status_code=400, detail="unsupported worker permission")
     add_activity("System", "设置已更新")
-    return update_settings(values)
+    update_settings(values)
+    return _public_settings()
 
 
 @app.get("/api/worker/status")
@@ -202,11 +257,11 @@ async def reviews(task_key: str | None = None) -> list[dict[str, object]]:
     return list_task_reviews(task_key)
 
 
-@app.post("/api/providers/test")
+@app.post("/api/providers/test", dependencies=[Depends(_write_dependency)])
 async def test_provider(payload: ProviderTestRequest) -> dict[str, object]:
     if not payload.api_key:
         return {"ok": False, "message": "请填写 API Key"}
-    url = payload.base_url or provider_base_url(payload.provider)
+    url = _validate_provider_url(payload.provider, payload.base_url)
     try:
         async with httpx.AsyncClient(timeout=20) as client:
             response = await client.post(url, headers={"Authorization": f"Bearer {payload.api_key}"}, json={"model": payload.model, "temperature": 0, "messages": [{"role": "user", "content": "Reply with OK"}]})
@@ -216,7 +271,7 @@ async def test_provider(payload: ProviderTestRequest) -> dict[str, object]:
         return {"ok": False, "message": f"连接失败：{type(exc).__name__}"}
 
 
-@app.post("/api/tasks/{task_key}/advance")
+@app.post("/api/tasks/{task_key}/advance", dependencies=[Depends(_write_dependency)])
 async def advance(task_key: str) -> dict[str, Any]:
     task = advance_task(task_key)
     if not task:
@@ -225,11 +280,11 @@ async def advance(task_key: str) -> dict[str, Any]:
     return {"ok": True, "task": task, "state": factory_state(), "activity": list_activities()}
 
 
-@app.post("/api/tasks/{task_key}/execute")
+@app.post("/api/tasks/{task_key}/execute", dependencies=[Depends(_write_dependency)])
 async def execute(task_key: str) -> dict[str, Any]:
     settings = read_settings()
     provider = settings.get("provider") or os.getenv("MODEL_PROVIDER", "zhipu")
-    api_key = settings.get("api_key") or os.getenv("ZHIPUAI_API_KEY") or os.getenv("QWEN_API_KEY")
+    api_key = settings.get("api_key") or (os.getenv("ZHIPUAI_API_KEY") if provider == "zhipu" else os.getenv("QWEN_API_KEY") if provider == "qwen" else os.getenv("OPENAI_API_KEY"))
     if not api_key:
         task = fail_task(task_key, "未配置模型 API Key")
         if task:
@@ -238,7 +293,7 @@ async def execute(task_key: str) -> dict[str, Any]:
     task = claim_task(task_key)
     if not task:
         return {"ok": False, "message": "任务不在可执行阶段", "state": factory_state(), "activity": list_activities()}
-    url = settings.get("base_url") or provider_base_url(provider)
+    url = _validate_provider_url(provider, settings.get("base_url"))
     model = settings.get("model") or "glm-4-flash"
     try:
         async with httpx.AsyncClient(timeout=60) as client:
@@ -254,7 +309,7 @@ async def execute(task_key: str) -> dict[str, Any]:
         return {"ok": False, "message": f"执行失败：{type(exc).__name__}", "task": failed, "state": factory_state(), "activity": list_activities()}
 
 
-@app.post("/api/tasks/{task_key}/approve")
+@app.post("/api/tasks/{task_key}/approve", dependencies=[Depends(_write_dependency)])
 async def approve(task_key: str) -> dict[str, Any]:
     task = approve_task(task_key)
     if not task:
@@ -268,7 +323,7 @@ async def task_reviews(task_key: str) -> list[dict[str, object]]:
     return list_task_reviews(task_key)
 
 
-@app.post("/api/tasks/{task_key}/review")
+@app.post("/api/tasks/{task_key}/review", dependencies=[Depends(_write_dependency)])
 async def review(task_key: str) -> dict[str, Any]:
     task = get_task(task_key)
     if not task:
@@ -283,7 +338,7 @@ async def review(task_key: str) -> dict[str, Any]:
     return {"ok": True, "review": saved, "state": factory_state(), "activity": list_activities()}
 
 
-@app.post("/api/tasks/{task_key}/browser-execute")
+@app.post("/api/tasks/{task_key}/browser-execute", dependencies=[Depends(_write_dependency)])
 async def browser_execute(task_key: str, payload: BrowserExecuteRequest | None = None) -> dict[str, Any]:
     task = claim_task(task_key, allow_ready=True)
     if not task:
@@ -307,7 +362,7 @@ def _workspace_payload(payload: WorkspaceRunRequest) -> dict[str, object]:
     return {"files": files, "test_command": payload.test_command, "requested_workspace": payload.workspace, "timeout_seconds": payload.timeout_seconds, "settings": read_settings()}
 
 
-@app.post("/api/workspace/edit")
+@app.post("/api/workspace/edit", dependencies=[Depends(_write_dependency)])
 async def workspace_edit(payload: WorkspaceRunRequest) -> dict[str, Any]:
     """Edit local files and inspect the diff without changing task state."""
     try:
@@ -321,7 +376,7 @@ async def workspace_edit(payload: WorkspaceRunRequest) -> dict[str, Any]:
         return {"ok": False, "error": "workspace_error", "message": str(exc)}
 
 
-@app.post("/api/tasks/{task_key}/workspace-execute")
+@app.post("/api/tasks/{task_key}/workspace-execute", dependencies=[Depends(_write_dependency)])
 async def workspace_execute(task_key: str, payload: WorkspaceRunRequest | None = None) -> dict[str, Any]:
     """Apply edits, run tests, and create a proof. No GitHub side effect occurs."""
     task = claim_task(task_key)
@@ -345,18 +400,23 @@ async def workspace_execute(task_key: str, payload: WorkspaceRunRequest | None =
         return {"ok": False, "error": "workspace_error", "message": str(exc), "task": failed, "state": factory_state(), "activity": list_activities()}
 
 
-@app.post("/api/tasks/{task_key}/local-execute")
+@app.post("/api/tasks/{task_key}/local-execute", dependencies=[Depends(_write_dependency)])
 async def local_execute(task_key: str, payload: WorkspaceRunRequest | None = None) -> dict[str, Any]:
     """Compatibility alias for the explicit local workspace runner."""
     return await workspace_execute(task_key, payload)
 
 
-@app.post("/api/tasks/{task_key}/pr-prepare")
+@app.post("/api/tasks/{task_key}/pr-prepare", dependencies=[Depends(_write_dependency)])
 async def pr_prepare(task_key: str, payload: PullRequestPrepareRequest) -> dict[str, Any]:
     """Prepare a reviewable PR draft. This never pushes, opens, or merges a PR."""
+    task = get_task(task_key)
+    if not task:
+        return {"ok": False, "error": "task_not_found", "message": "任务不存在", "state": factory_state(), "activity": list_activities()}
     try:
         result = run_workspace(**_workspace_payload(payload))
         run = save_workspace_run(task_key, "succeeded" if result.passed else "failed", result.as_dict())
+        if not result.passed:
+            return {"ok": False, "error": "tests_failed", "run": run, "message": "测试未通过，未生成 PR 草稿", "state": factory_state(), "activity": list_activities()}
         draft = save_pull_request_draft(task_key, prepare_pull_request(result, payload.title, payload.body))
         add_activity("Recorder", f"{task_key} 已生成 PR 草稿（未推送）")
         return {"ok": result.passed, "run": run, "draft": draft, "state": factory_state(), "activity": list_activities()}
@@ -366,17 +426,17 @@ async def pr_prepare(task_key: str, payload: PullRequestPrepareRequest) -> dict[
         return {"ok": False, "error": "workspace_error", "message": str(exc)}
 
 
-@app.post("/api/tasks/{task_key}/prepare-pr")
+@app.post("/api/tasks/{task_key}/prepare-pr", dependencies=[Depends(_write_dependency)])
 async def prepare_pr(task_key: str, payload: PullRequestPrepareRequest) -> dict[str, Any]:
     """Compatibility alias for local PR draft preparation."""
     return await pr_prepare(task_key, payload)
 
 
-@app.post("/api/command")
+@app.post("/api/command", dependencies=[Depends(_write_dependency)])
 async def command(payload: CommandRequest) -> CommandResponse:
     settings = read_settings()
     provider = settings.get("provider") or os.getenv("MODEL_PROVIDER", "zhipu")
-    api_key = settings.get("api_key") or os.getenv("ZHIPUAI_API_KEY") or os.getenv("QWEN_API_KEY")
+    api_key = settings.get("api_key") or (os.getenv("ZHIPUAI_API_KEY") if provider == "zhipu" else os.getenv("QWEN_API_KEY") if provider == "qwen" else os.getenv("OPENAI_API_KEY"))
     if not api_key:
         plan = [PlanItem(**item) for item in local_plan(payload.command)]
         for item in plan:
@@ -385,7 +445,7 @@ async def command(payload: CommandRequest) -> CommandResponse:
         add_activity("Lead", f"接受任务：{payload.command[:30]}")
         return CommandResponse(ok=False, mode="local", message="未配置 ZHIPUAI_API_KEY，已切换到本地编排。", plan=plan, activity=[ActivityItem(**item) for item in list_activities()], state=factory_state())
 
-    url = settings.get("base_url") or provider_base_url(provider)
+    url = _validate_provider_url(provider, settings.get("base_url"))
     model = settings.get("model") or os.getenv("MODEL_NAME", "glm-4-flash")
     body = {
         "model": model,

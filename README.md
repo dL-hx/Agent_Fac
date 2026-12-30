@@ -14,6 +14,10 @@ The Worker also supports an opt-in local coding loop. Set `NIGHTSHIFT_LOCAL_WORK
 
 The Reviewer role is available at `POST /api/tasks/{task_key}/review`. It evaluates execution status, Proof status, workspace test results, and model output, then returns `approved`, `recommendation`, `reasons`, and `changes`. With a configured model it asks the provider for a strict JSON review. Without credentials it uses deterministic local evidence checks and recommends changes whenever evidence is missing or failed. Reviews are stored in `task_reviews` and can be listed from `/api/tasks/{task_key}/reviews`.
 
+## P0 / P1 delivery
+
+The implemented P0/P1 scope and acceptance commands are tracked in [`P0_P1_ROADMAP.md`](P0_P1_ROADMAP.md). Set `NIGHTSHIFT_API_TOKEN` for a protected deployment. The frontend sends `VITE_API_TOKEN` when configured. Settings responses redact the API key, workspace paths are constrained to the configured workspace root, local test commands run without a shell, and browser navigation and screenshot paths are constrained.
+
 ## Run
 
 Create or activate the isolated Python environment first.
@@ -49,4 +53,4 @@ The repository is split into a Vite client and a FastAPI application. The API va
 
 ## Security
 
-`.env`, `.venv`, caches, and build output are ignored by Git. Only `.env.example` is committed, and it contains no secret value.
+`.env`, `.venv`, caches, and build output are ignored by Git. Only `.env.example` is committed, and it contains no secret value. Production deployments must set `NIGHTSHIFT_API_TOKEN`, restrict CORS, and review `ALLOW_PRIVATE_PROVIDER` before enabling custom providers or the local Worker.

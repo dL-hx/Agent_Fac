@@ -183,12 +183,16 @@ def get_task(task_key: str) -> dict[str, object] | None:
 
 
 def advance_task(task_key: str) -> dict[str, str] | None:
-    order = {"Todo": "Working", "Working": "Ready", "Ready": "Shipped", "Shipped": "Shipped"}
+    order = {"Todo": "Working", "Working": "Ready"}
     with _connect() as connection:
-        row = connection.execute("SELECT task_key, title, role, risk, lane FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
+        row = connection.execute("SELECT task_key, title, role, risk, lane, execution_status FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
         if not row:
             return None
-        next_lane = order[row["lane"]]
+        next_lane = order.get(row["lane"])
+        if not next_lane:
+            return None
+        if next_lane == "Ready" and row["execution_status"] != "succeeded":
+            return None
         now = datetime.now(timezone.utc).isoformat()
         connection.execute("UPDATE tasks SET lane = ?, updated_at = ?, execution_status = CASE WHEN ? = 'Working' THEN 'manual' ELSE execution_status END WHERE task_key = ?", (next_lane, now, next_lane, task_key))
         return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": next_lane, "execution_status": "manual" if next_lane == "Working" else "pending"}
@@ -197,11 +201,13 @@ def advance_task(task_key: str) -> dict[str, str] | None:
 def claim_task(task_key: str, allow_ready: bool = False) -> dict[str, str] | None:
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
-        row = connection.execute("SELECT task_key, title, role, risk, lane FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
+        row = connection.execute("SELECT task_key, title, role, risk, lane, execution_status FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
         allowed_lanes = {"Todo", "Working", "Ready"} if allow_ready else {"Todo", "Working"}
-        if not row or row["lane"] not in allowed_lanes:
+        if not row or row["lane"] not in allowed_lanes or row["execution_status"] == "running":
             return None
-        connection.execute("UPDATE tasks SET lane = 'Working', execution_status = 'running', execution_error = '', updated_at = ? WHERE task_key = ?", (now, task_key))
+        updated = connection.execute("UPDATE tasks SET lane = 'Working', execution_status = 'running', execution_error = '', updated_at = ? WHERE task_key = ? AND lane = ? AND execution_status != 'running'", (now, task_key, row["lane"]))
+        if updated.rowcount != 1:
+            return None
         return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": "Working", "execution_status": "running"}
 
 
@@ -238,8 +244,18 @@ def approve_task(task_key: str) -> dict[str, str] | None:
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
         row = connection.execute("SELECT task_key, title, role, risk, lane, execution_status FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
-        if not row or row["lane"] != "Ready":
+        if not row or row["lane"] != "Ready" or row["execution_status"] != "succeeded":
             return None
+        proof = connection.execute("SELECT status FROM proofs WHERE proof_key = ?", (f"proof-{task_key}",)).fetchone()
+        if not proof or proof["status"] != "passed":
+            return None
+        settings = {item["setting_key"]: item["setting_value"] for item in connection.execute("SELECT setting_key, setting_value FROM settings").fetchall()}
+        policy = settings.get("approval_policy", "sensitive_only")
+        sensitive = str(row["risk"]).lower() in {"high", "critical"}
+        if policy == "all" or (policy == "sensitive_only" and sensitive):
+            review = connection.execute("SELECT approved FROM task_reviews WHERE task_key = ? ORDER BY created_at DESC LIMIT 1", (task_key,)).fetchone()
+            if not review or not bool(review["approved"]):
+                return None
         connection.execute("UPDATE tasks SET lane = 'Shipped', updated_at = ? WHERE task_key = ?", (now, task_key))
         return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": "Shipped", "execution_status": row["execution_status"]}
 
@@ -262,12 +278,18 @@ def factory_state() -> dict[str, object]:
     for lane_name in ("Todo", "Working", "Ready", "Shipped"):
         cards = [[task["title"], task["role"], task["risk"], task["task_key"], task.get("execution_status", "pending"), task.get("execution_error", "")] for task in tasks if task["lane"] == lane_name]
         lanes.append({"name": lane_name, "cards": cards})
+    settings = read_settings()
+    enabled = str(settings.get("worker_permission", "disabled")).lower() in {"1", "true", "yes", "on", "enabled", "granted"} or str(os.getenv("NIGHTSHIFT_LOCAL_WORKER_ENABLED", "")).lower() in {"1", "true", "yes", "on", "enabled", "granted"}
+    working = sum(1 for task in tasks if task["lane"] == "Working")
+    shipped = sum(1 for task in tasks if task["lane"] == "Shipped")
     return {
-        "working": 0,
+        "working": working,
         "waiting": sum(1 for task in tasks if task["lane"] == "Ready"),
-        "approved": sum(1 for task in tasks if task["lane"] == "Shipped"),
-        "merged": sum(1 for task in tasks if task["lane"] == "Shipped"),
-        "subtitle": "Software factory · local workspace · no worker process running",
+        "approved": shipped,
+        "merged": shipped,
+        "cards_moved": sum(1 for task in tasks if task["execution_status"] in {"running", "succeeded"}),
+        "worker_enabled": enabled,
+        "subtitle": "Software factory · local worker enabled" if enabled else "Software factory · manual mode",
         "lanes": lanes,
     }
 
