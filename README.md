@@ -14,6 +14,14 @@ The Worker also supports an opt-in local coding loop. Set `NIGHTSHIFT_LOCAL_WORK
 
 The Reviewer role is available at `POST /api/tasks/{task_key}/review`. It evaluates execution status, Proof status, workspace test results, and model output, then returns `approved`, `recommendation`, `reasons`, and `changes`. With a configured model it asks the provider for a strict JSON review. Without credentials it uses deterministic local evidence checks and recommends changes whenever evidence is missing or failed. Reviews are stored in `task_reviews` and can be listed from `/api/tasks/{task_key}/reviews`.
 
+## Frontend preview
+
+The current factory dashboard is captured below. The GIF shows the real local Vite interface and browser worker evidence flow.
+
+![Nightshift Factory dashboard demo](docs/assets/factory-demo.gif)
+
+![Nightshift Factory dashboard screenshot](docs/assets/factory-demo.png)
+
 ## P0 / P1 delivery
 
 The implemented P0/P1 scope and acceptance commands are tracked in [`P0_P1_ROADMAP.md`](P0_P1_ROADMAP.md). Set `NIGHTSHIFT_API_TOKEN` for a protected deployment. The frontend sends `VITE_API_TOKEN` when configured. Settings responses redact the API key, workspace paths are constrained to the configured workspace root, local test commands run without a shell, and browser navigation and screenshot paths are constrained.
@@ -54,3 +62,5 @@ The repository is split into a Vite client and a FastAPI application. The API va
 ## Security
 
 `.env`, `.venv`, caches, and build output are ignored by Git. Only `.env.example` is committed, and it contains no secret value. Production deployments must set `NIGHTSHIFT_API_TOKEN`, restrict CORS, and review `ALLOW_PRIVATE_PROVIDER` before enabling custom providers or the local Worker.
+
+The next release cycle tracks Docker packaging, production deployment, backups, rollback, and migration operations in [`NEXT_ITERATION.md`](NEXT_ITERATION.md).

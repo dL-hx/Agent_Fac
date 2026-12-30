@@ -9,4 +9,6 @@ __pycache__/
 /data/
 /tools/ffmpeg.exe
 /tools/playwright-browsers/
+docs/assets/demo2/
+docs/assets/demo3/
 .pytest_cache/

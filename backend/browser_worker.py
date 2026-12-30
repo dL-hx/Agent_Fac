@@ -105,7 +105,9 @@ async def run_browser_check(task_key: str, title: str, steps: list[dict[str, Any
         browser = await playwright.chromium.launch(headless=True, executable_path=executable)
         project_ffmpeg = Path(__file__).resolve().parent.parent / "tools" / "ffmpeg.exe"
         ffmpeg_path = Path(os.getenv("BROWSER_FFMPEG_PATH", str(project_ffmpeg)))
-        context_options = {"viewport": {"width": 1440, "height": 900}, "record_video_dir": str(video_dir)}
+        # Playwright video recording depends on a matching bundled ffmpeg. When
+        # it is unavailable, keep the worker usable and build evidence from frames.
+        context_options = {"viewport": {"width": 1440, "height": 900}}
         context = await browser.new_context(**context_options)
         page = await context.new_page()
         video = None

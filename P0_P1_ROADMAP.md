@@ -12,6 +12,8 @@
 - [x] **浏览器步骤边界**。`goto` 仅允许目标域名和 `BROWSER_ALLOWED_HOSTS`，截图输出固定在 Proof 目录下。
 - [x] **审批不可绕过**。Ready 任务必须具备 succeeded 执行状态、passed Proof，并在 `approval_policy=all` 或高风险任务下具备通过的 Reviewer 记录，才能进入 Shipped。
 - [x] **并发认领保护**。任务认领更新带状态条件，running 任务不能被重复认领。
+- [x] **SQLite 并发控制**。连接启用 WAL、busy timeout 和进程内写锁，避免并发写入直接失败。
+- [x] **请求可观测性**。API 记录 JSON 格式的请求 ID、路径、状态码和耗时，并回写 `X-Request-ID`。
 
 ## P1 产品闭环
 
@@ -24,13 +26,14 @@
 - [x] **Crew / Worker 状态接入**。Crew 和 Settings 页面显示 `/api/worker/status` 结果，不再始终显示 offline。
 - [x] **实时刷新基础能力**。Factory 页面每 15 秒刷新工厂状态、活动和 Worker 状态，执行操作后立即刷新。
 - [x] **真实进度显示**。任务进度条由 execution status 映射，不再按卡片索引生成装饰值。
-- [x] **浏览器视频录制**。Browser Worker 启用 Playwright `record_video_dir`，同时保留截图证据。
+- [x] **浏览器证据输出**。Browser Worker 保留截图并在本地 ffmpeg 可用时合成为 WebM，录制环境缺失时仍返回截图证据。
 - [x] **PR 草稿正确性**。不存在的任务不能生成草稿，测试失败时只保存运行记录，不生成可审阅的 PR 草稿。
 
 ## P1 质量门禁
 
 - [x] **前端单测**。`frontend/src/lib/taskProgress.test.js` 使用 Node test 验证任务状态到进度的映射，运行 `npm --prefix frontend test`。
 - [x] **后端回归测试**。现有测试扩展了设置脱敏、审批绕过保护和命令白名单验证，运行项目虚拟环境中的 `pytest`。
+- [x] **依赖版本锁定**。前端生产依赖固定到 `package.json` 和 `package-lock.json` 中的已验证版本，不再使用 `latest`。
 
 ## P2 发布阶段
 
@@ -45,4 +48,4 @@ npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
-当前验收结果为后端 13 项测试通过、前端 1 项单测通过、Vite 生产构建通过。未勾选的 E2E、CI 和生产部署属于 P2/发布阶段工作，不阻塞本轮 P0/P1 本地闭环。
+当前验收结果为后端 13 项测试通过、前端 1 项单测通过、Vite 生产构建通过。未勾选的 E2E、CI 和生产部署属于 P2/发布阶段工作，不阻塞本轮 P0/P1 本地闭环。Docker、生产部署、备份、回滚和迁移运维任务详见 [`NEXT_ITERATION.md`](NEXT_ITERATION.md)。
