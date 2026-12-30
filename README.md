@@ -1,0 +1,40 @@
+# Nightshift Factory
+
+React + Vite frontend and FastAPI backend for an interactive AI software factory dashboard inspired by the reference video.
+
+## Run
+
+Create or activate the isolated Python environment first.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+Configure the local-only environment file with the Zhipu key.
+
+```powershell
+Copy-Item .env.example .env
+# edit .env and set ZHIPUAI_API_KEY
+```
+
+Start the backend and frontend in separate terminals.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --port 8000
+npm install
+npm run dev
+```
+
+Open `http://127.0.0.1:5173/`.
+
+The frontend animates through factory states, exposes the task lanes, proof computers, operator activity, approval queue, and directive modal. The directive endpoint uses Zhipu `glm-4-flash` when `ZHIPUAI_API_KEY` is present. Without a key it returns a deterministic local plan so the workflow remains testable.
+
+## Architecture
+
+The repository is split into a Vite client and a FastAPI application. The API validates command payloads with Pydantic, delegates planning to the model adapter, normalizes model output into a stable task contract, and stores directives and activity events in SQLite. The factory workflow is represented as role-based stages for Lead, Builder, App tester, Reviewer, Recorder, and Gatekeeper. The client consumes `/api/activity` and `/api/command`, so a browser refresh keeps the operator log backed by the service.
+
+## Security
+
+`.env`, `.venv`, caches, and build output are ignored by Git. Only `.env.example` is committed, and it contains no secret value.
