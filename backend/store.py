@@ -2,20 +2,38 @@ import os
 import sqlite3
 import json
 import uuid
+import threading
+from functools import wraps
+from typing import Callable, TypeVar, Any
 from datetime import datetime, timezone
 from pathlib import Path
 
 
 DB_PATH = Path(os.getenv("NIGHTSHIFT_DB_PATH", "data/nightshift.db"))
+_DB_WRITE_LOCK = threading.RLock()
+_T = TypeVar("_T")
+
+
+def _write_locked(function: Callable[..., _T]) -> Callable[..., _T]:
+    @wraps(function)
+    def wrapper(*args: Any, **kwargs: Any) -> _T:
+        with _DB_WRITE_LOCK:
+            return function(*args, **kwargs)
+    return wrapper
 
 
 def _connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH)
+    connection = sqlite3.connect(DB_PATH, timeout=15, check_same_thread=False)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA busy_timeout = 15000")
+    connection.execute("PRAGMA journal_mode = WAL")
+    connection.execute("PRAGMA synchronous = NORMAL")
+    connection.execute("PRAGMA foreign_keys = ON")
     return connection
 
 
+@_write_locked
 def init_store() -> None:
     from .migrate import upgrade
 
@@ -119,6 +137,7 @@ def init_store() -> None:
         seed_product_data(connection)
 
 
+@_write_locked
 def add_directive(command: str, mode: str) -> None:
     with _connect() as connection:
         connection.execute(
@@ -127,6 +146,7 @@ def add_directive(command: str, mode: str) -> None:
         )
 
 
+@_write_locked
 def add_activity(role: str, text: str) -> None:
     with _connect() as connection:
         connection.execute(
@@ -182,6 +202,7 @@ def get_task(task_key: str) -> dict[str, object] | None:
     return dict(row) if row else None
 
 
+@_write_locked
 def advance_task(task_key: str) -> dict[str, str] | None:
     order = {"Todo": "Working", "Working": "Ready"}
     with _connect() as connection:
@@ -198,6 +219,7 @@ def advance_task(task_key: str) -> dict[str, str] | None:
         return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": next_lane, "execution_status": "manual" if next_lane == "Working" else "pending"}
 
 
+@_write_locked
 def claim_task(task_key: str, allow_ready: bool = False) -> dict[str, str] | None:
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
@@ -211,6 +233,7 @@ def claim_task(task_key: str, allow_ready: bool = False) -> dict[str, str] | Non
         return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": "Working", "execution_status": "running"}
 
 
+@_write_locked
 def complete_task(task_key: str, result: str, video_url: str = "") -> dict[str, str] | None:
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
@@ -229,6 +252,7 @@ def get_proof(proof_key: str) -> dict[str, object] | None:
     return dict(row) if row else None
 
 
+@_write_locked
 def fail_task(task_key: str, error: str) -> dict[str, str] | None:
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
@@ -240,6 +264,7 @@ def fail_task(task_key: str, error: str) -> dict[str, str] | None:
         return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": "Todo", "execution_status": "failed", "execution_error": error[:1000]}
 
 
+@_write_locked
 def approve_task(task_key: str) -> dict[str, str] | None:
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
@@ -260,6 +285,7 @@ def approve_task(task_key: str) -> dict[str, str] | None:
         return {"task_key": row["task_key"], "title": row["title"], "role": row["role"], "risk": row["risk"], "lane": "Shipped", "execution_status": row["execution_status"]}
 
 
+@_write_locked
 def create_task(title: str, role: str = "Builder", risk: str = "medium") -> dict[str, str]:
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
@@ -350,6 +376,7 @@ def read_settings() -> dict[str, str]:
     return {row["setting_key"]: row["setting_value"] for row in rows}
 
 
+@_write_locked
 def update_settings(values: dict[str, str]) -> dict[str, str]:
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
@@ -361,6 +388,7 @@ def update_settings(values: dict[str, str]) -> dict[str, str]:
     return read_settings()
 
 
+@_write_locked
 def save_workspace_run(task_key: str, status: str, result: dict[str, object]) -> dict[str, object]:
     now = datetime.now(timezone.utc).isoformat()
     run_key = f"run-{task_key}-{uuid.uuid4().hex[:10]}"
@@ -400,6 +428,7 @@ def list_workspace_runs(task_key: str | None = None) -> list[dict[str, object]]:
     return values
 
 
+@_write_locked
 def save_pull_request_draft(task_key: str, draft: dict[str, object]) -> dict[str, object]:
     now = datetime.now(timezone.utc).isoformat()
     draft_key = f"draft-{task_key}-{uuid.uuid4().hex[:10]}"
@@ -420,6 +449,7 @@ def list_pull_request_drafts(task_key: str | None = None) -> list[dict[str, obje
     return [dict(row) for row in rows]
 
 
+@_write_locked
 def save_task_review(task_key: str, review: dict[str, object]) -> dict[str, object]:
     now = datetime.now(timezone.utc).isoformat()
     review_key = f"review-{task_key}-{uuid.uuid4().hex[:10]}"
