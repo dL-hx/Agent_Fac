@@ -12,6 +12,8 @@ Browser verification uses the local Playwright Worker in `backend/browser_worker
 
 The Worker also supports an opt-in local coding loop. Set `NIGHTSHIFT_LOCAL_WORKER_ENABLED=true`, or save `worker_permission=enabled` in Settings, before enabling workspace operations. `POST /api/tasks/{task_key}/workspace-execute` applies relative file edits, runs the supplied test command, captures stdout and stderr, and records the Git status and diff. `POST /api/tasks/{task_key}/pr-prepare` returns a local pull-request draft with the diff and test result. It never pushes, creates a remote GitHub PR, or merges. Browser workflows can pass an ordered `steps` array to `POST /api/tasks/{task_key}/browser-execute` with actions such as `goto`, `click`, `fill`, `press`, `assert_visible`, `assert_text`, `wait`, and `screenshot`.
 
+The Reviewer role is available at `POST /api/tasks/{task_key}/review`. It evaluates execution status, Proof status, workspace test results, and model output, then returns `approved`, `recommendation`, `reasons`, and `changes`. With a configured model it asks the provider for a strict JSON review. Without credentials it uses deterministic local evidence checks and recommends changes whenever evidence is missing or failed. Reviews are stored in `task_reviews` and can be listed from `/api/tasks/{task_key}/reviews`.
+
 ## Run
 
 Create or activate the isolated Python environment first.

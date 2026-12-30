@@ -98,6 +98,19 @@ def init_store() -> None:
                 diff TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS task_reviews (
+                review_key TEXT PRIMARY KEY,
+                task_key TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                model TEXT NOT NULL,
+                approved INTEGER NOT NULL,
+                recommendation TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                reasons TEXT NOT NULL,
+                changes TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """
         )
         count = connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
@@ -161,6 +174,12 @@ def list_tasks() -> list[dict[str, str]]:
     with _connect() as connection:
         rows = connection.execute("SELECT task_key, title, role, risk, lane, execution_status, execution_result, execution_error FROM tasks ORDER BY updated_at DESC, task_key").fetchall()
     return [dict(row) for row in rows]
+
+
+def get_task(task_key: str) -> dict[str, object] | None:
+    with _connect() as connection:
+        row = connection.execute("SELECT * FROM tasks WHERE task_key = ?", (task_key,)).fetchone()
+    return dict(row) if row else None
 
 
 def advance_task(task_key: str) -> dict[str, str] | None:
@@ -377,6 +396,56 @@ def list_pull_request_drafts(task_key: str | None = None) -> list[dict[str, obje
         else:
             rows = connection.execute("SELECT * FROM pull_request_drafts ORDER BY created_at DESC").fetchall()
     return [dict(row) for row in rows]
+
+
+def save_task_review(task_key: str, review: dict[str, object]) -> dict[str, object]:
+    now = datetime.now(timezone.utc).isoformat()
+    review_key = f"review-{task_key}-{uuid.uuid4().hex[:10]}"
+    reasons = review.get("reasons", [])
+    changes = review.get("changes", [])
+    with _connect() as connection:
+        connection.execute(
+            "INSERT INTO task_reviews (review_key, task_key, agent, mode, model, approved, recommendation, summary, reasons, changes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                review_key,
+                task_key,
+                "Reviewer",
+                str(review.get("mode", "local")),
+                str(review.get("model", "local-reviewer")),
+                1 if review.get("approved") else 0,
+                str(review.get("recommendation", "changes_requested")),
+                str(review.get("summary", ""))[:1_000],
+                json.dumps(reasons, ensure_ascii=False),
+                json.dumps(changes, ensure_ascii=False),
+                now,
+            ),
+        )
+    return {"review_key": review_key, "task_key": task_key, "agent": "Reviewer", "created_at": now, **review}
+
+
+def _decode_review(row: sqlite3.Row) -> dict[str, object]:
+    value = dict(row)
+    value["approved"] = bool(value.get("approved"))
+    for key in ("reasons", "changes"):
+        try:
+            value[key] = json.loads(value[key])
+        except (TypeError, ValueError):
+            value[key] = []
+    return value
+
+
+def list_task_reviews(task_key: str | None = None) -> list[dict[str, object]]:
+    with _connect() as connection:
+        if task_key:
+            rows = connection.execute("SELECT * FROM task_reviews WHERE task_key = ? ORDER BY created_at DESC", (task_key,)).fetchall()
+        else:
+            rows = connection.execute("SELECT * FROM task_reviews ORDER BY created_at DESC").fetchall()
+    return [_decode_review(row) for row in rows]
+
+
+def latest_task_review(task_key: str) -> dict[str, object] | None:
+    reviews = list_task_reviews(task_key)
+    return reviews[0] if reviews else None
 
 
 def _relative_time(value: str) -> str:

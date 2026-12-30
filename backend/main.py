@@ -12,7 +12,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from .browser_worker import run_browser_check
 from .local_worker import LocalWorkerDisabled, WorkspacePathError, prepare_pull_request, run_workspace, workspace_root
-from .store import add_activity, add_directive, advance_task, approve_task, claim_task, complete_task, create_task, factory_state, fail_task, get_proof, init_store, list_activities, list_pull_request_drafts, list_table, list_workspace_runs, read_settings, save_pull_request_draft, save_workspace_run, update_settings
+from .reviewer import review_task
+from .store import add_activity, add_directive, advance_task, approve_task, claim_task, complete_task, create_task, factory_state, fail_task, get_proof, get_task, init_store, list_activities, list_pull_request_drafts, list_task_reviews, list_table, list_workspace_runs, read_settings, save_pull_request_draft, save_task_review, save_workspace_run, update_settings
 
 load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -196,6 +197,11 @@ async def pull_request_drafts(task_key: str | None = None) -> list[dict[str, obj
     return list_pull_request_drafts(task_key)
 
 
+@app.get("/api/reviews")
+async def reviews(task_key: str | None = None) -> list[dict[str, object]]:
+    return list_task_reviews(task_key)
+
+
 @app.post("/api/providers/test")
 async def test_provider(payload: ProviderTestRequest) -> dict[str, object]:
     if not payload.api_key:
@@ -255,6 +261,26 @@ async def approve(task_key: str) -> dict[str, Any]:
         return {"ok": False, "message": "任务未完成验证，不能发货", "state": factory_state(), "activity": list_activities()}
     add_activity("Lead", f"{task['title']} 已审批并发货")
     return {"ok": True, "task": task, "state": factory_state(), "activity": list_activities()}
+
+
+@app.get("/api/tasks/{task_key}/reviews")
+async def task_reviews(task_key: str) -> list[dict[str, object]]:
+    return list_task_reviews(task_key)
+
+
+@app.post("/api/tasks/{task_key}/review")
+async def review(task_key: str) -> dict[str, Any]:
+    task = get_task(task_key)
+    if not task:
+        return {"ok": False, "message": "任务不存在", "state": factory_state(), "activity": list_activities()}
+    proof = get_proof(f"proof-{task_key}")
+    runs = list_workspace_runs(task_key)
+    settings = read_settings()
+    result = await review_task(task, proof, runs[0] if runs else None, settings)
+    saved = save_task_review(task_key, result)
+    status_text = "建议通过" if result["approved"] else "建议不通过"
+    add_activity("Reviewer", f"{task['title']} 审核{status_text}")
+    return {"ok": True, "review": saved, "state": factory_state(), "activity": list_activities()}
 
 
 @app.post("/api/tasks/{task_key}/browser-execute")

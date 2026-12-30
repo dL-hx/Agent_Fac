@@ -86,6 +86,17 @@ export default function App() {
     if (result.state) setFactoryState(result.state)
     showResult(result.ok ? tr('任务已审批并发货。', 'Task approved and shipped.') : (result.message || tr('审批失败。', 'Approval failed.')))
   }
+  async function reviewTask(taskKey) {
+    const response = await fetch(`${API_BASE}/api/tasks/${taskKey}/review`, { method: 'POST' })
+    const result = await response.json()
+    if (!result.ok || !result.review) {
+      showResult(result.message || tr('?????', 'Review failed.'))
+      return
+    }
+    const review = result.review
+    const details = review.approved ? review.summary : `${review.summary} ${review.changes?.slice(0, 2).join('?') || ''}`
+    showResult(`${review.approved ? tr('AI ????', 'AI recommends approval') : tr('AI ?????', 'AI requests changes')}: ${details}`)
+  }
   async function workspaceTask(taskKey) {
     const response = await fetch(`${API_BASE}/api/tasks/${taskKey}/workspace-execute`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) })
     const result = await response.json()
@@ -93,7 +104,7 @@ export default function App() {
     showResult(result.ok ? tr('本地工作区测试完成，等待审批。', 'Workspace test completed. Waiting for approval.') : (result.message || tr('本地 Worker 未启用或执行失败。', 'Local worker is disabled or failed.')))
   }
 
-  const content = route === 'activity' ? <ActivityPage tr={tr} /> : route === 'proofs' ? <ProofsPage tr={tr} /> : route === 'repositories' ? <RepositoriesPage tr={tr} /> : route === 'crew' ? <CrewPage tr={tr} /> : route === 'settings' ? <SettingsPage tr={tr} /> : <FactoryMap state={state} openCommand={() => setShowCommand(true)} onAdvanceTask={advanceTask} onExecuteTask={executeTask} onApproveTask={approveTask} onWorkspaceTask={workspaceTask} tr={tr} />
+  const content = route === 'activity' ? <ActivityPage tr={tr} /> : route === 'proofs' ? <ProofsPage tr={tr} /> : route === 'repositories' ? <RepositoriesPage tr={tr} /> : route === 'crew' ? <CrewPage tr={tr} /> : route === 'settings' ? <SettingsPage tr={tr} /> : <FactoryMap state={state} openCommand={() => setShowCommand(true)} onAdvanceTask={advanceTask} onExecuteTask={executeTask} onApproveTask={approveTask} onWorkspaceTask={workspaceTask} onReview={reviewTask} tr={tr} />
   return <div className="app-shell">
     <Sidebar route={route} onNavigate={navigate} tr={tr} />
     <main className="main-content">
