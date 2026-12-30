@@ -53,6 +53,7 @@ class CommandResponse(BaseModel):
     message: str | None = None
     plan: list[PlanItem]
     activity: list[ActivityItem]
+    state: dict[str, Any] | None = None
 
 
 class FactoryState(BaseModel):
@@ -97,7 +98,7 @@ async def command(payload: CommandRequest) -> CommandResponse:
             create_task(item.title, item.role, item.risk)
         add_directive(payload.command, "local")
         add_activity("Lead", f"接受任务：{payload.command[:30]}")
-        return CommandResponse(ok=False, mode="local", message="未配置 ZHIPUAI_API_KEY，已切换到本地编排。", plan=plan, activity=[ActivityItem(**item) for item in list_activities()])
+        return CommandResponse(ok=False, mode="local", message="未配置 ZHIPUAI_API_KEY，已切换到本地编排。", plan=plan, activity=[ActivityItem(**item) for item in list_activities()], state=factory_state())
 
     url = os.getenv("ZHIPUAI_BASE_URL", "https://open.bigmodel.cn/api/paas/v4/chat/completions")
     body = {
@@ -119,7 +120,7 @@ async def command(payload: CommandRequest) -> CommandResponse:
             create_task(item.title, item.role, item.risk)
         add_directive(payload.command, "zhipu")
         add_activity("Lead", f"拆分了 {len(plan)} 个可验证任务")
-        return CommandResponse(ok=True, mode="zhipu", plan=plan, activity=[ActivityItem(**item) for item in list_activities()])
+        return CommandResponse(ok=True, mode="zhipu", plan=plan, activity=[ActivityItem(**item) for item in list_activities()], state=factory_state())
     except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
         logger.exception("Zhipu command failed")
         plan = [PlanItem(**item) for item in local_plan(payload.command)]
@@ -127,7 +128,7 @@ async def command(payload: CommandRequest) -> CommandResponse:
             create_task(item.title, item.role, item.risk)
         add_directive(payload.command, "fallback")
         add_activity("Gatekeeper", "智谱不可用，已用本地编排继续")
-        return CommandResponse(ok=False, mode="fallback", message=f"智谱请求失败，已用本地编排继续。{type(exc).__name__}", plan=plan, activity=[ActivityItem(**item) for item in list_activities()])
+        return CommandResponse(ok=False, mode="fallback", message=f"智谱请求失败，已用本地编排继续。{type(exc).__name__}", plan=plan, activity=[ActivityItem(**item) for item in list_activities()], state=factory_state())
 
 
 def local_plan(command: str) -> list[dict[str, str]]:

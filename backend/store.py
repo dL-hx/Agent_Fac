@@ -134,11 +134,11 @@ def factory_state() -> dict[str, object]:
         cards = [[task["title"], task["role"], task["risk"], task["task_key"]] for task in tasks if task["lane"] == lane_name]
         lanes.append({"name": lane_name, "cards": cards})
     return {
-        "working": sum(1 for task in tasks if task["lane"] == "Working"),
+        "working": 0,
         "waiting": sum(1 for task in tasks if task["lane"] == "Ready"),
         "approved": sum(1 for task in tasks if task["lane"] == "Shipped"),
         "merged": sum(1 for task in tasks if task["lane"] == "Shipped"),
-        "subtitle": "Software factory · 3 sources · 16 AI employees",
+        "subtitle": "Software factory · local workspace · no worker process running",
         "lanes": lanes,
     }
 
