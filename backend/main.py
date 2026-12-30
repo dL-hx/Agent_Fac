@@ -3,12 +3,15 @@ import json
 import logging
 import re
 import ipaddress
+import time
+import uuid
+import asyncio
 from urllib.parse import urlparse
 from typing import Any
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -39,6 +42,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def request_observability(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception(json.dumps({"event": "request_failed", "request_id": request_id, "method": request.method, "path": request.url.path}, ensure_ascii=False))
+        raise
+    duration_ms = round((time.perf_counter() - started) * 1000, 2)
+    response.headers["X-Request-ID"] = request_id
+    logger.info(json.dumps({"event": "request_complete", "request_id": request_id, "method": request.method, "path": request.url.path, "status_code": response.status_code, "duration_ms": duration_ms}, ensure_ascii=False))
+    return response
 
 
 def _require_write_access(authorization: str | None = None, x_api_key: str | None = None) -> None:
@@ -366,7 +384,7 @@ def _workspace_payload(payload: WorkspaceRunRequest) -> dict[str, object]:
 async def workspace_edit(payload: WorkspaceRunRequest) -> dict[str, Any]:
     """Edit local files and inspect the diff without changing task state."""
     try:
-        result = run_workspace(**_workspace_payload(payload))
+        result = await asyncio.to_thread(run_workspace, **_workspace_payload(payload))
         saved = save_workspace_run("workspace", "succeeded" if result.passed else "failed", result.as_dict())
         add_activity("Builder", f"本地工作区已编辑 {len(result.edited_files)} 个文件")
         return {"ok": result.passed, "run": saved}
@@ -383,7 +401,7 @@ async def workspace_execute(task_key: str, payload: WorkspaceRunRequest | None =
     if not task:
         return {"ok": False, "message": "任务不在可执行阶段", "state": factory_state(), "activity": list_activities()}
     try:
-        result = run_workspace(**_workspace_payload(payload or WorkspaceRunRequest()))
+        result = await asyncio.to_thread(run_workspace, **_workspace_payload(payload or WorkspaceRunRequest()))
         saved = save_workspace_run(task_key, "succeeded" if result.passed else "failed", result.as_dict())
         if result.passed:
             completed = complete_task(task_key, f"Local worker completed {len(result.edited_files)} file edits; test return code {result.test_returncode}", "")
@@ -413,7 +431,7 @@ async def pr_prepare(task_key: str, payload: PullRequestPrepareRequest) -> dict[
     if not task:
         return {"ok": False, "error": "task_not_found", "message": "任务不存在", "state": factory_state(), "activity": list_activities()}
     try:
-        result = run_workspace(**_workspace_payload(payload))
+        result = await asyncio.to_thread(run_workspace, **_workspace_payload(payload))
         run = save_workspace_run(task_key, "succeeded" if result.passed else "failed", result.as_dict())
         if not result.passed:
             return {"ok": False, "error": "tests_failed", "run": run, "message": "测试未通过，未生成 PR 草稿", "state": factory_state(), "activity": list_activities()}
