@@ -39,11 +39,45 @@ def init_store() -> None:
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS proofs (
+                proof_key TEXT PRIMARY KEY,
+                task_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                status TEXT NOT NULL,
+                result TEXT NOT NULL,
+                video_url TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS repositories (
+                repo_key TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                branch TEXT NOT NULL,
+                pr_status TEXT NOT NULL,
+                last_commit TEXT NOT NULL,
+                task_key TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS crew (
+                agent_key TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL,
+                status TEXT NOT NULL,
+                capability TEXT NOT NULL,
+                tasks TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                setting_key TEXT PRIMARY KEY,
+                setting_value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             """
         )
         count = connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
         if count == 0:
             seed_tasks(connection)
+        seed_product_data(connection)
 
 
 def add_directive(command: str, mode: str) -> None:
@@ -141,6 +175,73 @@ def factory_state() -> dict[str, object]:
         "subtitle": "Software factory · local workspace · no worker process running",
         "lanes": lanes,
     }
+
+
+def seed_product_data(connection: sqlite3.Connection) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    for key, value in [("provider", "zhipu"), ("model", "glm-4-flash"), ("base_url", "https://open.bigmodel.cn/api/paas/v4/chat/completions"), ("api_key", ""), ("factory_mode", "manual"), ("approval_policy", "sensitive_only"), ("worker_status", "offline")]:
+        connection.execute("INSERT OR IGNORE INTO settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)", (key, value, now))
+    if connection.execute("SELECT COUNT(*) FROM proofs").fetchone()[0] == 0:
+        connection.executemany(
+            "INSERT INTO proofs (proof_key, task_key, title, agent, status, result, video_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                ("proof-0401", "0401", "Safari login regression", "App tester", "passed", "12 checks passed", "", now),
+                ("proof-0436", "0436", "Trial email flow", "Reviewer", "pending", "Waiting for video", "", now),
+                ("proof-0429", "0429", "Spreadsheet import", "Recorder", "failed", "Upload permission denied", "", now),
+            ],
+        )
+    if connection.execute("SELECT COUNT(*) FROM repositories").fetchone()[0] == 0:
+        connection.executemany(
+            "INSERT INTO repositories (repo_key, name, branch, pr_status, last_commit, task_key, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                ("repo-home", "poteto/home", "main", "12 open", "c4f91ab", "0401", now),
+                ("repo-plugins", "cursor/plugins", "night-shift", "5 open", "a62d8ce", "0436", now),
+                ("repo-verification", "verification-skill", "proofs", "3 open", "b8a11f0", "0429", now),
+            ],
+        )
+    if connection.execute("SELECT COUNT(*) FROM crew").fetchone()[0] == 0:
+        connection.executemany(
+            "INSERT INTO crew (agent_key, name, role, status, capability, tasks, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                ("atlas", "Atlas", "Lead", "offline", "拆解需求、分配任务", "0401,0436", now),
+                ("scout", "Scout", "Builder", "offline", "读取代码、定位问题", "0408", now),
+                ("katsu", "Katsu", "App tester", "offline", "浏览器回归、录制证据", "0401", now),
+                ("pulse", "Pulse", "Reviewer", "offline", "边界审查、审批建议", "0436", now),
+                ("recorder", "Recorder", "Recorder", "offline", "保存验证视频、归档", "0429", now),
+            ],
+        )
+    if connection.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0:
+        connection.executemany(
+            "INSERT INTO settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)",
+            [("provider", "zhipu", now), ("model", "glm-4-flash", now), ("base_url", "https://open.bigmodel.cn/api/paas/v4/chat/completions", now), ("api_key", "", now), ("factory_mode", "manual", now), ("approval_policy", "sensitive_only", now), ("worker_status", "offline", now)],
+        )
+
+
+def list_table(table: str) -> list[dict[str, object]]:
+    allowed = {"proofs", "repositories", "crew"}
+    if table not in allowed:
+        raise ValueError("unsupported table")
+    order_by = "created_at DESC" if table == "proofs" else "updated_at DESC"
+    with _connect() as connection:
+        rows = connection.execute(f"SELECT * FROM {table} ORDER BY {order_by}").fetchall()
+    return [dict(row) for row in rows]
+
+
+def read_settings() -> dict[str, str]:
+    with _connect() as connection:
+        rows = connection.execute("SELECT setting_key, setting_value FROM settings ORDER BY setting_key").fetchall()
+    return {row["setting_key"]: row["setting_value"] for row in rows}
+
+
+def update_settings(values: dict[str, str]) -> dict[str, str]:
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as connection:
+        for key, value in values.items():
+            connection.execute(
+                "INSERT INTO settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at",
+                (key, value, now),
+            )
+    return read_settings()
 
 
 def _relative_time(value: str) -> str:

@@ -1,5 +1,15 @@
-import { ChevronDown, Grid2X2, Settings2, Sparkles } from 'lucide-react'
+import { Bot, CheckCircle2, ChevronDown, FileCode2, Grid2X2, ListChecks, Settings2, Sparkles, Video } from 'lucide-react'
+import { cn } from '../lib/cn'
 
-export function Sidebar({ tr }) {
-  return <aside className="sidebar"><div className="brand"><div className="brand-mark"><Sparkles size={15} /></div><span>nightshift</span><small>factory</small></div><div className="workspace-pill"><div className="workspace-avatar">L</div><ChevronDown size={14} /></div><div className="factory-nav selected"><Grid2X2 size={18} /></div><div className="sidebar-bottom"><button className="nav-item"><Settings2 size={17} /></button></div></aside>
+const navItems = [
+  ['factory', Grid2X2, '软件工厂', 'Software factory'],
+  ['activity', ListChecks, '活动流', 'Activity'],
+  ['proofs', Video, '验证证据', 'Proofs'],
+  ['repositories', FileCode2, '代码仓库', 'Repositories'],
+  ['crew', Bot, 'AI 员工', 'Crew'],
+  ['settings', Settings2, '设置', 'Settings'],
+]
+
+export function Sidebar({ route, onNavigate, tr }) {
+  return <aside className="sidebar"><div className="brand"><div className="brand-mark"><Sparkles size={15} /></div><span>OpenBOT</span><small>factory</small></div><div className="workspace-pill"><div className="workspace-avatar">L</div><ChevronDown size={14} /></div><nav className="side-nav">{navItems.map(([key, Icon, zh, en]) => <button key={key} aria-label={tr(zh, en)} className={cn('nav-item', route === key && 'active')} onClick={() => onNavigate(key)}><Icon size={18} /><span className="nav-tooltip">{tr(zh, en)}</span></button>)}</nav><div className="sidebar-bottom"><div className="connection"><CheckCircle2 size={13} />{tr('服务已连接', 'Service connected')}</div></div></aside>
 }

@@ -9,11 +9,19 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from .store import add_activity, add_directive, advance_task, create_task, factory_state, init_store, list_activities
+from .store import add_activity, add_directive, advance_task, create_task, factory_state, init_store, list_activities, list_table, read_settings, update_settings
 
 load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("nightshift.factory")
+
+
+def provider_base_url(provider: str) -> str:
+    return {
+        "zhipu": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+        "qwen": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+        "custom": "",
+    }.get(provider, "")
 
 app = FastAPI(title="Nightshift Factory API", version="1.0.0")
 app.add_event_handler("startup", init_store)
@@ -65,6 +73,17 @@ class FactoryState(BaseModel):
     lanes: list[dict[str, Any]]
 
 
+class SettingsUpdate(BaseModel):
+    values: dict[str, str]
+
+
+class ProviderTestRequest(BaseModel):
+    provider: str
+    model: str
+    base_url: str | None = None
+    api_key: str
+
+
 @app.get("/api/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "model": "glm-4-flash"}
@@ -80,6 +99,47 @@ async def factory() -> FactoryState:
     return FactoryState(**factory_state())
 
 
+@app.get("/api/proofs")
+async def proofs() -> list[dict[str, object]]:
+    return list_table("proofs")
+
+
+@app.get("/api/repositories")
+async def repositories() -> list[dict[str, object]]:
+    return list_table("repositories")
+
+
+@app.get("/api/crew")
+async def crew() -> list[dict[str, object]]:
+    return list_table("crew")
+
+
+@app.get("/api/settings")
+async def settings() -> dict[str, str]:
+    return read_settings()
+
+
+@app.put("/api/settings")
+async def save_settings(payload: SettingsUpdate) -> dict[str, str]:
+    values = {key: value for key, value in payload.values.items() if key in {"provider", "model", "base_url", "api_key", "factory_mode", "approval_policy"}}
+    add_activity("System", "设置已更新")
+    return update_settings(values)
+
+
+@app.post("/api/providers/test")
+async def test_provider(payload: ProviderTestRequest) -> dict[str, object]:
+    if not payload.api_key:
+        return {"ok": False, "message": "请填写 API Key"}
+    url = payload.base_url or provider_base_url(payload.provider)
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.post(url, headers={"Authorization": f"Bearer {payload.api_key}"}, json={"model": payload.model, "temperature": 0, "messages": [{"role": "user", "content": "Reply with OK"}]})
+            response.raise_for_status()
+        return {"ok": True, "provider": payload.provider, "model": payload.model}
+    except httpx.HTTPError as exc:
+        return {"ok": False, "message": f"连接失败：{type(exc).__name__}"}
+
+
 @app.post("/api/tasks/{task_key}/advance")
 async def advance(task_key: str) -> dict[str, Any]:
     task = advance_task(task_key)
@@ -91,7 +151,9 @@ async def advance(task_key: str) -> dict[str, Any]:
 
 @app.post("/api/command")
 async def command(payload: CommandRequest) -> CommandResponse:
-    api_key = os.getenv("ZHIPUAI_API_KEY")
+    settings = read_settings()
+    provider = settings.get("provider") or os.getenv("MODEL_PROVIDER", "zhipu")
+    api_key = settings.get("api_key") or os.getenv("ZHIPUAI_API_KEY") or os.getenv("QWEN_API_KEY")
     if not api_key:
         plan = [PlanItem(**item) for item in local_plan(payload.command)]
         for item in plan:
@@ -100,9 +162,10 @@ async def command(payload: CommandRequest) -> CommandResponse:
         add_activity("Lead", f"接受任务：{payload.command[:30]}")
         return CommandResponse(ok=False, mode="local", message="未配置 ZHIPUAI_API_KEY，已切换到本地编排。", plan=plan, activity=[ActivityItem(**item) for item in list_activities()], state=factory_state())
 
-    url = os.getenv("ZHIPUAI_BASE_URL", "https://open.bigmodel.cn/api/paas/v4/chat/completions")
+    url = settings.get("base_url") or provider_base_url(provider)
+    model = settings.get("model") or os.getenv("MODEL_NAME", "glm-4-flash")
     body = {
-        "model": "glm-4-flash",
+        "model": model,
         "temperature": 0.2,
         "messages": [
             {"role": "system", "content": "你是 Nightshift Factory 的 Lead 编排器。把需求拆成 3-5 个可验证工程任务，只返回 JSON 数组。"},
@@ -118,9 +181,9 @@ async def command(payload: CommandRequest) -> CommandResponse:
         plan = [PlanItem(**item) for item in parse_plan(content, payload.command)]
         for item in plan:
             create_task(item.title, item.role, item.risk)
-        add_directive(payload.command, "zhipu")
+        add_directive(payload.command, provider)
         add_activity("Lead", f"拆分了 {len(plan)} 个可验证任务")
-        return CommandResponse(ok=True, mode="zhipu", plan=plan, activity=[ActivityItem(**item) for item in list_activities()], state=factory_state())
+        return CommandResponse(ok=True, mode=provider, model=model, plan=plan, activity=[ActivityItem(**item) for item in list_activities()], state=factory_state())
     except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
         logger.exception("Zhipu command failed")
         plan = [PlanItem(**item) for item in local_plan(payload.command)]

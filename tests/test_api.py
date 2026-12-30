@@ -27,3 +27,13 @@ def test_local_command_persists_activity(monkeypatch, tmp_path) -> None:
     assert body["activity"][0]["role"] == "Lead"
     state = client.get("/api/factory/state").json()
     assert any(card[0].startswith("实现：") for lane in state["lanes"] for card in lane["cards"])
+
+
+def test_product_catalogs_and_provider_validation() -> None:
+    assert client.get("/api/proofs").status_code == 200
+    assert client.get("/api/repositories").status_code == 200
+    assert client.get("/api/crew").status_code == 200
+    assert client.get("/api/settings").json()["model"]
+    response = client.post("/api/providers/test", json={"provider": "qwen", "model": "qwen-plus", "api_key": ""})
+    assert response.status_code == 200
+    assert response.json()["ok"] is False
