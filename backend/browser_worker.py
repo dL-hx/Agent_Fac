@@ -1,10 +1,86 @@
 import os
 import subprocess
 from pathlib import Path
+from typing import Any
 from playwright.async_api import async_playwright
 
 
-async def run_browser_check(task_key: str, title: str) -> dict[str, str]:
+def default_browser_steps(title: str) -> list[dict[str, Any]]:
+    """Return safe, real interactions that work against the local factory UI.
+
+    Callers can provide their own steps for an application under test. The default
+    sequence still exercises the page instead of only checking that navigation
+    succeeded. A button click is conditional so a page without actions remains a
+    valid target.
+    """
+    return [
+        {"action": "goto", "url": os.getenv("BROWSER_WORKER_URL", "http://127.0.0.1:5173/")},
+        {"action": "assert_visible", "selector": "body"},
+        {"action": "click_if_present", "selector": "button"},
+        {"action": "wait", "milliseconds": 250},
+        {"action": "assert_visible", "selector": "body"},
+    ]
+
+
+async def _run_step(page: Any, step: dict[str, Any], target_url: str) -> str:
+    action = str(step.get("action", "")).strip().lower()
+    selector = step.get("selector")
+    timeout = int(step.get("timeout", 10_000))
+    if action == "goto":
+        url = str(step.get("url") or target_url)
+        response = await page.goto(url, wait_until="networkidle", timeout=30_000)
+        if response is None or not response.ok:
+            raise RuntimeError(f"browser navigation failed: {response.status if response else 'no response'}")
+        return f"goto {url}"
+    if action in {"assert_visible", "assert_present"}:
+        if not selector:
+            raise ValueError("assert_visible requires selector")
+        await page.locator(str(selector)).first.wait_for(state="visible", timeout=timeout)
+        return f"visible {selector}"
+    if action == "assert_text":
+        if not selector:
+            raise ValueError("assert_text requires selector")
+        expected = str(step.get("text", ""))
+        actual = await page.locator(str(selector)).first.inner_text(timeout=timeout)
+        if expected not in actual:
+            raise AssertionError(f"text {expected!r} not found in {selector}")
+        return f"text {selector} contains {expected}"
+    if action == "click_if_present":
+        if not selector:
+            raise ValueError("click_if_present requires selector")
+        locator = page.locator(str(selector)).first
+        if await locator.count() and await locator.is_visible():
+            await locator.click(timeout=timeout)
+            return f"clicked {selector}"
+        return f"skipped {selector} (not present)"
+    if action == "click":
+        if not selector:
+            raise ValueError("click requires selector")
+        await page.locator(str(selector)).first.click(timeout=timeout)
+        return f"clicked {selector}"
+    if action in {"fill", "type"}:
+        if not selector:
+            raise ValueError("fill requires selector")
+        await page.locator(str(selector)).first.fill(str(step.get("value", "")), timeout=timeout)
+        return f"filled {selector}"
+    if action == "press":
+        if not selector:
+            raise ValueError("press requires selector")
+        await page.locator(str(selector)).first.press(str(step.get("key", "Enter")), timeout=timeout)
+        return f"pressed {step.get('key', 'Enter')} on {selector}"
+    if action == "wait":
+        await page.wait_for_timeout(max(0, min(int(step.get("milliseconds", 250)), 30_000)))
+        return "waited"
+    if action == "screenshot":
+        path = str(step.get("path", ""))
+        if not path:
+            raise ValueError("screenshot requires path")
+        await page.screenshot(path=path, full_page=bool(step.get("full_page", False)))
+        return f"screenshot {path}"
+    raise ValueError(f"unsupported browser action: {action}")
+
+
+async def run_browser_check(task_key: str, title: str, steps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     target_url = os.getenv("BROWSER_WORKER_URL", "http://127.0.0.1:5173/")
     video_dir = Path(os.getenv("BROWSER_PROOF_DIR", "data/proofs"))
     video_dir.mkdir(parents=True, exist_ok=True)
@@ -26,9 +102,12 @@ async def run_browser_check(task_key: str, title: str) -> dict[str, str]:
         screenshot_path = video_dir / f"{task_key}.png"
         frame_paths: list[Path] = []
         try:
-            response = await page.goto(target_url, wait_until="networkidle", timeout=30_000)
-            if response is None or not response.ok:
-                raise RuntimeError(f"browser navigation failed: {response.status if response else 'no response'}")
+            configured_steps = steps or default_browser_steps(title)
+            if not any(str(step.get("action", "")).lower() == "goto" for step in configured_steps):
+                configured_steps = [{"action": "goto", "url": target_url}, *configured_steps]
+            step_results: list[str] = []
+            for step in configured_steps:
+                step_results.append(await _run_step(page, step, target_url))
             title_text = await page.title()
             body_text = await page.locator("body").inner_text()
             if not body_text.strip():
@@ -39,7 +118,7 @@ async def run_browser_check(task_key: str, title: str) -> dict[str, str]:
                 await page.screenshot(path=str(frame), full_page=False)
                 frame_paths.append(frame)
                 await page.wait_for_timeout(500)
-            summary = f"Browser check passed for {title}: {title_text or 'untitled'}"
+            summary = f"Browser workflow passed for {title}: {len(step_results)} steps, {title_text or 'untitled'}"
         finally:
             video = page.video
             await context.close()
@@ -48,7 +127,7 @@ async def run_browser_check(task_key: str, title: str) -> dict[str, str]:
         if video_path:
             final_path = video_dir / f"{task_key}.webm"
             Path(video_path).replace(final_path)
-            return {"summary": f"Browser check passed for {title}", "video_path": str(final_path)}
+            return {"summary": summary, "video_path": str(final_path), "steps": step_results}
         webm_path = video_dir / f"{task_key}.webm"
         if ffmpeg_path.exists() and frame_paths:
             command = [str(ffmpeg_path), "-y", "-framerate", "2", "-i", str(video_dir / f"{task_key}-frame-%03d.png"), "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", str(webm_path)]
@@ -56,5 +135,5 @@ async def run_browser_check(task_key: str, title: str) -> dict[str, str]:
             if result.returncode == 0 and webm_path.exists():
                 for frame in frame_paths:
                     frame.unlink(missing_ok=True)
-                return {"summary": f"Browser check passed for {title} (WebM evidence)", "video_path": str(webm_path)}
-        return {"summary": f"Browser check passed for {title} (screenshot evidence)", "video_path": str(screenshot_path)}
+                return {"summary": f"{summary} (WebM evidence)", "video_path": str(webm_path), "steps": step_results}
+        return {"summary": f"{summary} (screenshot evidence)", "video_path": str(screenshot_path), "steps": step_results}

@@ -10,6 +10,8 @@ The backend uses Alembic migrations under `backend/alembic`. A task can be execu
 
 Browser verification uses the local Playwright Worker in `backend/browser_worker.py`. It opens `BROWSER_WORKER_URL` in a real Chromium context, checks the page, saves screenshot evidence, and links that evidence to the Proof record. When ffmpeg is available it can also record WebM video. The default setup does not require Docker.
 
+The Worker also supports an opt-in local coding loop. Set `NIGHTSHIFT_LOCAL_WORKER_ENABLED=true`, or save `worker_permission=enabled` in Settings, before enabling workspace operations. `POST /api/tasks/{task_key}/workspace-execute` applies relative file edits, runs the supplied test command, captures stdout and stderr, and records the Git status and diff. `POST /api/tasks/{task_key}/pr-prepare` returns a local pull-request draft with the diff and test result. It never pushes, creates a remote GitHub PR, or merges. Browser workflows can pass an ordered `steps` array to `POST /api/tasks/{task_key}/browser-execute` with actions such as `goto`, `click`, `fill`, `press`, `assert_visible`, `assert_text`, `wait`, and `screenshot`.
+
 ## Run
 
 Create or activate the isolated Python environment first.

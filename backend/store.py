@@ -1,5 +1,7 @@
 import os
 import sqlite3
+import json
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -75,6 +77,26 @@ def init_store() -> None:
                 setting_key TEXT PRIMARY KEY,
                 setting_value TEXT NOT NULL,
                 updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS workspace_runs (
+                run_key TEXT PRIMARY KEY,
+                task_key TEXT NOT NULL,
+                status TEXT NOT NULL,
+                workspace TEXT NOT NULL,
+                command TEXT NOT NULL,
+                returncode INTEGER,
+                result TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS pull_request_drafts (
+                draft_key TEXT PRIMARY KEY,
+                task_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                branch TEXT NOT NULL,
+                base TEXT NOT NULL,
+                diff TEXT NOT NULL,
+                created_at TEXT NOT NULL
             );
             """
         )
@@ -233,7 +255,7 @@ def factory_state() -> dict[str, object]:
 
 def seed_product_data(connection: sqlite3.Connection) -> None:
     now = datetime.now(timezone.utc).isoformat()
-    for key, value in [("provider", "zhipu"), ("model", "glm-4-flash"), ("base_url", "https://open.bigmodel.cn/api/paas/v4/chat/completions"), ("api_key", ""), ("factory_mode", "manual"), ("approval_policy", "sensitive_only"), ("worker_status", "offline")]:
+    for key, value in [("provider", "zhipu"), ("model", "glm-4-flash"), ("base_url", "https://open.bigmodel.cn/api/paas/v4/chat/completions"), ("api_key", ""), ("factory_mode", "manual"), ("approval_policy", "sensitive_only"), ("worker_status", "offline"), ("worker_permission", "disabled")]:
         connection.execute("INSERT OR IGNORE INTO settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)", (key, value, now))
     if connection.execute("SELECT COUNT(*) FROM proofs").fetchone()[0] == 0:
         connection.executemany(
@@ -296,6 +318,65 @@ def update_settings(values: dict[str, str]) -> dict[str, str]:
                 (key, value, now),
             )
     return read_settings()
+
+
+def save_workspace_run(task_key: str, status: str, result: dict[str, object]) -> dict[str, object]:
+    now = datetime.now(timezone.utc).isoformat()
+    run_key = f"run-{task_key}-{uuid.uuid4().hex[:10]}"
+    test = result.get("test") if isinstance(result, dict) else {}
+    test = test if isinstance(test, dict) else {}
+    with _connect() as connection:
+        connection.execute(
+            "INSERT INTO workspace_runs (run_key, task_key, status, workspace, command, returncode, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_key,
+                task_key,
+                status,
+                str(result.get("workspace", "")),
+                str(test.get("command", "")),
+                test.get("returncode"),
+                json.dumps(result, ensure_ascii=False),
+                now,
+            ),
+        )
+    return {"run_key": run_key, "task_key": task_key, "status": status, "created_at": now, **result}
+
+
+def list_workspace_runs(task_key: str | None = None) -> list[dict[str, object]]:
+    with _connect() as connection:
+        if task_key:
+            rows = connection.execute("SELECT * FROM workspace_runs WHERE task_key = ? ORDER BY created_at DESC", (task_key,)).fetchall()
+        else:
+            rows = connection.execute("SELECT * FROM workspace_runs ORDER BY created_at DESC").fetchall()
+    values: list[dict[str, object]] = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["result"] = json.loads(item["result"])
+        except (TypeError, ValueError):
+            pass
+        values.append(item)
+    return values
+
+
+def save_pull_request_draft(task_key: str, draft: dict[str, object]) -> dict[str, object]:
+    now = datetime.now(timezone.utc).isoformat()
+    draft_key = f"draft-{task_key}-{uuid.uuid4().hex[:10]}"
+    with _connect() as connection:
+        connection.execute(
+            "INSERT INTO pull_request_drafts (draft_key, task_key, title, body, branch, base, diff, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (draft_key, task_key, str(draft.get("title", "")), str(draft.get("body", "")), str(draft.get("branch", "")), str(draft.get("base", "main")), str(draft.get("diff", "")), now),
+        )
+    return {"draft_key": draft_key, "task_key": task_key, "created_at": now, **draft}
+
+
+def list_pull_request_drafts(task_key: str | None = None) -> list[dict[str, object]]:
+    with _connect() as connection:
+        if task_key:
+            rows = connection.execute("SELECT * FROM pull_request_drafts WHERE task_key = ? ORDER BY created_at DESC", (task_key,)).fetchall()
+        else:
+            rows = connection.execute("SELECT * FROM pull_request_drafts ORDER BY created_at DESC").fetchall()
+    return [dict(row) for row in rows]
 
 
 def _relative_time(value: str) -> str:

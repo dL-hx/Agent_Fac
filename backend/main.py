@@ -11,7 +11,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from .browser_worker import run_browser_check
-from .store import add_activity, add_directive, advance_task, approve_task, claim_task, complete_task, create_task, factory_state, fail_task, get_proof, init_store, list_activities, list_table, read_settings, update_settings
+from .local_worker import LocalWorkerDisabled, WorkspacePathError, prepare_pull_request, run_workspace, workspace_root
+from .store import add_activity, add_directive, advance_task, approve_task, claim_task, complete_task, create_task, factory_state, fail_task, get_proof, init_store, list_activities, list_pull_request_drafts, list_table, list_workspace_runs, read_settings, save_pull_request_draft, save_workspace_run, update_settings
 
 load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -86,6 +87,40 @@ class ProviderTestRequest(BaseModel):
     api_key: str
 
 
+class BrowserStep(BaseModel):
+    action: str
+    selector: str | None = None
+    value: str | None = None
+    key: str | None = None
+    url: str | None = None
+    text: str | None = None
+    path: str | None = None
+    milliseconds: int | None = None
+    timeout: int | None = None
+    full_page: bool | None = None
+
+
+class BrowserExecuteRequest(BaseModel):
+    steps: list[BrowserStep] = Field(default_factory=list, max_length=30)
+
+
+class WorkspaceFile(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+    content: str = Field(max_length=2_000_000)
+
+
+class WorkspaceRunRequest(BaseModel):
+    files: dict[str, str] | list[WorkspaceFile] = Field(default_factory=dict)
+    test_command: str | None = Field(default=None, max_length=2_000)
+    workspace: str | None = Field(default=None, max_length=1_000)
+    timeout_seconds: int = Field(default=120, ge=1, le=600)
+
+
+class PullRequestPrepareRequest(WorkspaceRunRequest):
+    title: str | None = Field(default=None, max_length=200)
+    body: str | None = Field(default=None, max_length=10_000)
+
+
 @app.get("/api/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "model": "glm-4-flash"}
@@ -134,9 +169,31 @@ async def settings() -> dict[str, str]:
 
 @app.put("/api/settings")
 async def save_settings(payload: SettingsUpdate) -> dict[str, str]:
-    values = {key: value for key, value in payload.values.items() if key in {"provider", "model", "base_url", "api_key", "factory_mode", "approval_policy"}}
+    values = {key: value for key, value in payload.values.items() if key in {"provider", "model", "base_url", "api_key", "factory_mode", "approval_policy", "worker_permission"}}
     add_activity("System", "设置已更新")
     return update_settings(values)
+
+
+@app.get("/api/worker/status")
+async def worker_status() -> dict[str, object]:
+    settings = read_settings()
+    enabled = str(os.getenv("NIGHTSHIFT_LOCAL_WORKER_ENABLED", "")).lower() in {"1", "true", "yes", "on", "enabled", "granted"} or settings.get("worker_permission", "").lower() in {"1", "true", "yes", "on", "enabled", "granted"}
+    try:
+        root = str(workspace_root())
+        workspace_ok = True
+    except WorkspacePathError:
+        root, workspace_ok = "", False
+    return {"enabled": enabled, "workspace": root, "workspace_ok": workspace_ok, "capabilities": ["browser_steps", "file_edits", "test_commands", "git_diff", "pr_draft"]}
+
+
+@app.get("/api/workspace/runs")
+async def workspace_runs(task_key: str | None = None) -> list[dict[str, object]]:
+    return list_workspace_runs(task_key)
+
+
+@app.get("/api/pull-request-drafts")
+async def pull_request_drafts(task_key: str | None = None) -> list[dict[str, object]]:
+    return list_pull_request_drafts(task_key)
 
 
 @app.post("/api/providers/test")
@@ -201,12 +258,13 @@ async def approve(task_key: str) -> dict[str, Any]:
 
 
 @app.post("/api/tasks/{task_key}/browser-execute")
-async def browser_execute(task_key: str) -> dict[str, Any]:
+async def browser_execute(task_key: str, payload: BrowserExecuteRequest | None = None) -> dict[str, Any]:
     task = claim_task(task_key, allow_ready=True)
     if not task:
         return {"ok": False, "message": "任务不在可验证阶段", "state": factory_state(), "activity": list_activities()}
     try:
-        result = await run_browser_check(task_key, task["title"])
+        steps = [step.model_dump(exclude_none=True) for step in (payload.steps if payload else [])]
+        result = await run_browser_check(task_key, task["title"], steps or None)
         completed = complete_task(task_key, result["summary"], result.get("video_path", ""))
         add_activity("App tester", f"{task['title']} 浏览器验证完成")
         return {"ok": True, "task": completed, "state": factory_state(), "activity": list_activities()}
@@ -214,6 +272,78 @@ async def browser_execute(task_key: str) -> dict[str, Any]:
         failed = fail_task(task_key, f"浏览器验证失败：{type(exc).__name__}")
         add_activity("App tester", f"{task['title']} 浏览器验证失败")
         return {"ok": False, "message": str(exc), "task": failed, "state": factory_state(), "activity": list_activities()}
+
+
+def _workspace_payload(payload: WorkspaceRunRequest) -> dict[str, object]:
+    files = payload.files
+    if isinstance(files, list):
+        files = [item.model_dump() for item in files]
+    return {"files": files, "test_command": payload.test_command, "requested_workspace": payload.workspace, "timeout_seconds": payload.timeout_seconds, "settings": read_settings()}
+
+
+@app.post("/api/workspace/edit")
+async def workspace_edit(payload: WorkspaceRunRequest) -> dict[str, Any]:
+    """Edit local files and inspect the diff without changing task state."""
+    try:
+        result = run_workspace(**_workspace_payload(payload))
+        saved = save_workspace_run("workspace", "succeeded" if result.passed else "failed", result.as_dict())
+        add_activity("Builder", f"本地工作区已编辑 {len(result.edited_files)} 个文件")
+        return {"ok": result.passed, "run": saved}
+    except LocalWorkerDisabled as exc:
+        return {"ok": False, "error": "local_worker_disabled", "message": str(exc)}
+    except (WorkspacePathError, ValueError, OSError) as exc:
+        return {"ok": False, "error": "workspace_error", "message": str(exc)}
+
+
+@app.post("/api/tasks/{task_key}/workspace-execute")
+async def workspace_execute(task_key: str, payload: WorkspaceRunRequest | None = None) -> dict[str, Any]:
+    """Apply edits, run tests, and create a proof. No GitHub side effect occurs."""
+    task = claim_task(task_key)
+    if not task:
+        return {"ok": False, "message": "任务不在可执行阶段", "state": factory_state(), "activity": list_activities()}
+    try:
+        result = run_workspace(**_workspace_payload(payload or WorkspaceRunRequest()))
+        saved = save_workspace_run(task_key, "succeeded" if result.passed else "failed", result.as_dict())
+        if result.passed:
+            completed = complete_task(task_key, f"Local worker completed {len(result.edited_files)} file edits; test return code {result.test_returncode}", "")
+            add_activity(task["role"], f"{task['title']} 已完成本地编辑与测试")
+            return {"ok": True, "task": completed, "run": saved, "state": factory_state(), "activity": list_activities()}
+        failed = fail_task(task_key, f"测试命令失败：return code {result.test_returncode}")
+        add_activity("App tester", f"{task['title']} 本地测试失败")
+        return {"ok": False, "task": failed, "run": saved, "state": factory_state(), "activity": list_activities()}
+    except LocalWorkerDisabled as exc:
+        failed = fail_task(task_key, str(exc))
+        return {"ok": False, "error": "local_worker_disabled", "message": str(exc), "task": failed, "state": factory_state(), "activity": list_activities()}
+    except (WorkspacePathError, ValueError, OSError) as exc:
+        failed = fail_task(task_key, str(exc))
+        return {"ok": False, "error": "workspace_error", "message": str(exc), "task": failed, "state": factory_state(), "activity": list_activities()}
+
+
+@app.post("/api/tasks/{task_key}/local-execute")
+async def local_execute(task_key: str, payload: WorkspaceRunRequest | None = None) -> dict[str, Any]:
+    """Compatibility alias for the explicit local workspace runner."""
+    return await workspace_execute(task_key, payload)
+
+
+@app.post("/api/tasks/{task_key}/pr-prepare")
+async def pr_prepare(task_key: str, payload: PullRequestPrepareRequest) -> dict[str, Any]:
+    """Prepare a reviewable PR draft. This never pushes, opens, or merges a PR."""
+    try:
+        result = run_workspace(**_workspace_payload(payload))
+        run = save_workspace_run(task_key, "succeeded" if result.passed else "failed", result.as_dict())
+        draft = save_pull_request_draft(task_key, prepare_pull_request(result, payload.title, payload.body))
+        add_activity("Recorder", f"{task_key} 已生成 PR 草稿（未推送）")
+        return {"ok": result.passed, "run": run, "draft": draft, "state": factory_state(), "activity": list_activities()}
+    except LocalWorkerDisabled as exc:
+        return {"ok": False, "error": "local_worker_disabled", "message": str(exc)}
+    except (WorkspacePathError, ValueError, OSError) as exc:
+        return {"ok": False, "error": "workspace_error", "message": str(exc)}
+
+
+@app.post("/api/tasks/{task_key}/prepare-pr")
+async def prepare_pr(task_key: str, payload: PullRequestPrepareRequest) -> dict[str, Any]:
+    """Compatibility alias for local PR draft preparation."""
+    return await pr_prepare(task_key, payload)
 
 
 @app.post("/api/command")
