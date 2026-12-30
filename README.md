@@ -21,7 +21,7 @@ Create or activate the isolated Python environment first.
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r backend/requirements.txt
 ```
 
 Configure the local-only environment file with the Zhipu key.
@@ -35,8 +35,8 @@ Start the backend and frontend in separate terminals.
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --port 8000
-npm install
-npm run dev
+npm --prefix frontend install
+npm --prefix frontend run dev
 ```
 
 Open `http://127.0.0.1:5173/`.

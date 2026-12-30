@@ -15,8 +15,8 @@
 
 ## Verification
 
-- `npm run build` passes.
-- `pytest` passes with 4 tests.
+- `npm --prefix frontend run build` passes.
+- `pytest` passes with 10 tests.
 - A real browser run for task `0401` generated `data/proofs/0401.webm` and moved the task to `Ready`.
 
 ## Recent Commits
