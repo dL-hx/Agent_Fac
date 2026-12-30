@@ -176,12 +176,19 @@ def run_workspace(
             argv = shlex.split(command, posix=True)
         except ValueError as exc:
             raise ValueError("invalid test command quoting") from exc
+        # On Windows, npm and the other JavaScript package managers are
+        # installed as command shims such as npm.cmd. Resolve those shims
+        # explicitly because subprocess.run does not invoke a shell here.
+        if os.name == "nt" and argv and argv[0].lower() in {"npm", "pnpm", "yarn"}:
+            argv[0] = f"{argv[0]}.cmd"
         try:
             completed = subprocess.run(
                 argv,
                 cwd=root,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=max(1, min(int(timeout_seconds), 600)),
                 check=False,
             )
