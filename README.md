@@ -2,6 +2,8 @@
 
 React + Vite frontend and FastAPI backend for an interactive AI software factory dashboard inspired by the reference video.
 
+The target interaction model follows [CopilotKit/OpenBot](https://github.com/CopilotKit/OpenBot), including a crew of independent AI workers, Todo / Working / Ready / Shipped lanes, approval gates, activity history, and a self-hostable service boundary. The implementation here is an independent OpenBOT-style product surface and does not vendor the upstream repository.
+
 ## Run
 
 Create or activate the isolated Python environment first.

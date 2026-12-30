@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from .store import add_activity, add_directive, init_store, list_activities
+from .store import add_activity, add_directive, advance_task, create_task, factory_state, init_store, list_activities
 
 load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -55,6 +55,15 @@ class CommandResponse(BaseModel):
     activity: list[ActivityItem]
 
 
+class FactoryState(BaseModel):
+    working: int
+    waiting: int
+    approved: int
+    merged: int
+    subtitle: str
+    lanes: list[dict[str, Any]]
+
+
 @app.get("/api/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "model": "glm-4-flash"}
@@ -65,11 +74,27 @@ async def activity() -> list[ActivityItem]:
     return [ActivityItem(**item) for item in list_activities()]
 
 
+@app.get("/api/factory/state", response_model=FactoryState)
+async def factory() -> FactoryState:
+    return FactoryState(**factory_state())
+
+
+@app.post("/api/tasks/{task_key}/advance")
+async def advance(task_key: str) -> dict[str, Any]:
+    task = advance_task(task_key)
+    if not task:
+        return {"ok": False, "message": "任务不存在"}
+    add_activity(task["role"], f"{task['title']} 已进入 {task['lane']}")
+    return {"ok": True, "task": task, "state": factory_state(), "activity": list_activities()}
+
+
 @app.post("/api/command")
 async def command(payload: CommandRequest) -> CommandResponse:
     api_key = os.getenv("ZHIPUAI_API_KEY")
     if not api_key:
         plan = [PlanItem(**item) for item in local_plan(payload.command)]
+        for item in plan:
+            create_task(item.title, item.role, item.risk)
         add_directive(payload.command, "local")
         add_activity("Lead", f"接受任务：{payload.command[:30]}")
         return CommandResponse(ok=False, mode="local", message="未配置 ZHIPUAI_API_KEY，已切换到本地编排。", plan=plan, activity=[ActivityItem(**item) for item in list_activities()])
@@ -90,12 +115,16 @@ async def command(payload: CommandRequest) -> CommandResponse:
         data = response.json()
         content = data["choices"][0]["message"]["content"]
         plan = [PlanItem(**item) for item in parse_plan(content, payload.command)]
+        for item in plan:
+            create_task(item.title, item.role, item.risk)
         add_directive(payload.command, "zhipu")
         add_activity("Lead", f"拆分了 {len(plan)} 个可验证任务")
         return CommandResponse(ok=True, mode="zhipu", plan=plan, activity=[ActivityItem(**item) for item in list_activities()])
     except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
         logger.exception("Zhipu command failed")
         plan = [PlanItem(**item) for item in local_plan(payload.command)]
+        for item in plan:
+            create_task(item.title, item.role, item.risk)
         add_directive(payload.command, "fallback")
         add_activity("Gatekeeper", "智谱不可用，已用本地编排继续")
         return CommandResponse(ok=False, mode="fallback", message=f"智谱请求失败，已用本地编排继续。{type(exc).__name__}", plan=plan, activity=[ActivityItem(**item) for item in list_activities()])

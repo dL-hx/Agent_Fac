@@ -25,3 +25,5 @@ def test_local_command_persists_activity(monkeypatch, tmp_path) -> None:
     assert body["mode"] == "local"
     assert len(body["plan"]) == 4
     assert body["activity"][0]["role"] == "Lead"
+    state = client.get("/api/factory/state").json()
+    assert any(card[0].startswith("实现：") for lane in state["lanes"] for card in lane["cards"])
