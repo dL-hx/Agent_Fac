@@ -1,6 +1,6 @@
 import { Check, CheckCircle2, Clock3, FileCheck2, Play, ShieldCheck, X } from 'lucide-react'
 
-export function TaskDetailDrawer({ task, onClose, onAdvance, onWorkspace, onReview, tr }) {
+export function TaskDetailDrawer({ task, onClose, onAdvance, onWorkspace, onReview, onPublishGithub, tr }) {
   if (!task) return null
 
   const ready = task.lane === 'Ready'
@@ -69,6 +69,7 @@ export function TaskDetailDrawer({ task, onClose, onAdvance, onWorkspace, onRevi
           <button className="primary-button drawer-action" aria-label={tr(`审批并发货 ${task.title}`, `Approve and ship ${task.title}`)} onClick={() => run('advance')}><Check size={13} />{tr('审批并发货', 'Approve and ship')}</button>
         </>}
         {shipped && <div className="drawer-complete"><CheckCircle2 size={15} />{tr('任务已完成并发货', 'Task completed and shipped')}</div>}
+        {shipped && onPublishGithub && <button className="primary-button drawer-action" onClick={() => onPublishGithub(task.taskKey)}>{tr('推送 GitHub 并创建 PR', 'Push to GitHub and create PR')}</button>}
       </div>
     </aside>
   </div>
