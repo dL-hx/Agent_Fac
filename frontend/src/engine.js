@@ -1,4 +1,5 @@
 import { categories, createFactory, crew, makeTask, phases, sources } from './factory.js'
+import { commitDelivery } from './commitDemo.js'
 
 const flow = ['claim', 'code', 'fix', 'test', 'review', 'done']
 const durations = { claim: 3200, code: 8200, fix: 4400, test: 5000, review: 9200 }
@@ -56,7 +57,7 @@ export function initFactory(now = Date.now(), options = {}) {
     }
   }
   return {
-    tasks: tasks.map(task => example(task, options)), totals,
+    tasks: tasks.map(task => example(task, options)), totals, crew,
     events: appendEvents([], history.sort((a, b) => a.at - b.at)),
     paused: false, speed: 1, auto: true,
     nextTaskId: Math.max(...tasks.map(task => task.id)) + 1,
@@ -77,6 +78,7 @@ function saveTask(state, action) {
     acceptance: action.acceptance?.trim() ?? existing?.acceptance ?? '',
     priority: Object.hasOwn(priorityOrder, action.priority) ? action.priority : existing?.priority ?? 'normal',
     model: modelSnapshot(state, action.modelId, existing?.model),
+    useAgentModel: (!existing || existing.phase === 'queue') && action.useAgentModel === true,
     source: available.includes(action.source) ? action.source : existing?.source ?? available[0] ?? '',
     category: Object.hasOwn(categories, action.category) ? action.category : existing?.category ?? 'Feature',
   }
@@ -110,12 +112,13 @@ function dispatchQueue(state, action) {
   let nextTaskId = state.nextTaskId
   const generate = () => example(makeTask(nextTaskId++), state)
   if (!state.paused) {
-    for (const agent of crew) {
-      if (busy.has(agent.id)) continue
+    for (const agent of state.crew) {
+      if (!agent.enabled || agent.archived || busy.has(agent.id)) continue
       const index = queue.findIndex(t => t.id !== action.editingTask)
       if (index < 0 && !demo) break
       const next = index < 0 ? generate() : queue.splice(index, 1)[0]
-      claims.push({ ...next, agent: agent.id, phase: 'claim', fraction: 0 })
+      const model = next.custom && !next.useAgentModel ? next.model : modelSnapshot(state, agent.modelId)
+      claims.push({ ...next, model, agent: agent.id, phase: 'claim', fraction: 0 })
     }
   }
   if (demo) {
@@ -163,6 +166,7 @@ function advance(state, action) {
     } else if (reviewing) {
       const done = { ...task, phase: 'done', fraction: 1, finished: now }
       shipped.unshift(done)
+      state = commitDelivery(state, done, !ticking)
       totals[task.agent]++
       events.push(event(done, now, 'done', !ticking))
 
@@ -183,11 +187,33 @@ function advance(state, action) {
     tasks: [...moved.reverse(), ...active, ...queue, ...history],
     events: appendEvents(state.events, events),
   }
-  return active.length + moved.length < crew.length ? dispatchQueue(advanced, action) : advanced
+  return active.length + moved.length < state.crew.length ? dispatchQueue(advanced, action) : advanced
+}
+
+function manageAgent(state, action) {
+  const current = state.crew[action.id]
+  if (current?.archived || (action.id != null && !current)) return state
+  const id = current?.id ?? state.crew.length
+  let agent
+  if (action.type === 'removeAgent') {
+    if (!current || state.tasks.some(task => task.agent === id && task.phase !== 'done')) return state
+    // Keep stable numeric IDs and attribution for completed tasks and activity.
+    agent = { ...current, enabled: false, archived: true, prompt: '', modelId: '' }
+  } else {
+    const name = action.agent.name.trim()
+    if (!name || state.crew.some(a => !a.archived && a.id !== id && a.name.toLowerCase() === name.toLowerCase())) return state
+    agent = { ...action.agent, id, name }
+  }
+  const crew = [...state.crew]
+  crew[id] = agent
+  const next = { ...state, crew, totals: current ? state.totals : [...state.totals, 0] }
+  return agent.enabled ? dispatchQueue(next, action) : next
 }
 
 export function factoryReducer(state, action) {
   switch (action.type) {
+    case 'saveAgent':
+    case 'removeAgent': return manageAgent(state, action)
     case 'pause': return state.paused
       ? dispatchQueue({ ...state, paused: false }, { ...action, now: action.now ?? Date.now() })
       : { ...state, paused: true }

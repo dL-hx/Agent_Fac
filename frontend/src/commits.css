@@ -1,12 +1,40 @@
 .git-page {
   display: grid;
   grid-template-columns: clamp(210px, 19vw, 300px) minmax(0,1fr) clamp(270px, 23vw, 380px);
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 16px;
   min-height: 0;
   padding-bottom: 12px;
   font-size: 13px;
 }
 .git-page > * { min-width: 0; overflow: auto; }
+.gh-bar {
+  display: flex; align-items: center; gap: 14px; grid-column: 1 / -1;
+  border-block: 1px solid var(--edge); padding: 14px 4px;
+}
+.gh-logo { display: block; flex: none; width: 30px; height: 30px; background: var(--text); mask: url('/github.svg') center / contain no-repeat; }
+.gh-target { flex: 1; min-width: 0; }
+.gh-target h2 span { font-size: 12px; color: var(--muted); font-weight: 500; }
+.gh-target h2 span[data-connected=true] { color: var(--mint); }
+.gh-target p, .gh-mode small, .gh-notice p { color: var(--muted); margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.gh-target svg { display: inline-block; margin: 0 4px 0 10px; vertical-align: text-bottom; }
+.gh-mode { border-left: 1px solid var(--edge); padding: 0 14px 0 24px; }
+.gh-mode label { color: var(--body); justify-content: space-between; }
+.gh-bar .secondary, .gh-disconnect { gap: 6px; }
+.gh-notice, .gh-preview { padding: 14px; background: var(--canvas); border-radius: 8px; }
+.gh-notice { display: flex; gap: 12px; align-items: center; }
+.gh-preview code { display: block; margin-top: 5px; line-height: 1.6; }
+.gh-form small { line-height: 1.6; }
+.gh-form [role=alert], .gh-disconnect { color: var(--rose); }
+.gh-disconnect { display: flex; align-items: center; margin-right: auto; height: 34px; }
+.gh-disconnect:hover { text-decoration: underline; }
+.gh-form [aria-invalid=true] { border-color: var(--rose); }
+.gh-automation { padding-top: 16px; border-top: 1px solid var(--edge); }
+.gh-automation label { display: flex; font-weight: 600; margin-bottom: 8px; }
+.gh-automation input[type=checkbox] { margin-left: auto; }
+.gh-form .auto-control input { width: 30px; height: 17px; padding: 3px; border: 0; background: var(--subtle); }
+.gh-form .auto-control input:checked { background: var(--mint); }
+.git-side small b { color: var(--mint); margin-right: 4px; }
 .git-side section, .git-editor, .git-file {
   border: 1px solid var(--line);
   background: var(--panel);
@@ -31,7 +59,7 @@
 .git-file { margin-bottom: 12px; overflow: hidden; }
 .git-file summary { cursor: pointer; padding: 12px; overflow-wrap: anywhere; }
 .git-file:not([open]) summary > svg:first-child { transform: rotate(-90deg); }
-.git-page input { accent-color: var(--purple); width: 15px; height: 15px; margin: 0; cursor: pointer; }
+.git-file input, .git-check input { accent-color: var(--purple); width: 15px; height: 15px; margin: 0; cursor: pointer; }
 .git-stats { display: flex; gap: 9px; margin-left: auto; font: 12px var(--mono); }
 .git-stats b:first-child, .git-editor p, .git-empty svg { color: var(--mint); }
 .git-stats b:last-child { color: var(--rose); }
@@ -58,13 +86,20 @@
 .git-editor .primary, .git-editor .secondary { justify-content: center; min-height: 40px; }
 .git-empty { display: grid; justify-items: center; padding: 48px 0; gap: 16px; }
 @media (max-width: 1000px) {
-  .git-page { grid-template-columns: 210px minmax(0,1fr); }
+  .git-page { grid-template-columns: 210px minmax(0,1fr); grid-template-rows: auto; }
   .git-side { grid-row: span 2; }
+  .git-side section:last-child { max-height: 440px; overflow: auto; }
   .git-editor { max-height: none; }
 }
 @media (max-width: 720px) {
   .git-page { grid-template-columns: minmax(0,1fr); }
-  .git-side { max-height: 275px; grid-row: auto; }
+  .git-side { grid-row: auto; }
   .git-file summary { gap: 6px; padding: 10px 7px; font-size: 12px; }
   .git-file summary small { display: none; }
+  .gh-bar { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 12px; }
+  .gh-mode, .gh-bar > button { grid-column: 1 / -1; }
+  .gh-mode { border: 0; padding: 0; display: flex; align-items: center; justify-content: space-between; }
+  .gh-mode small { margin: 0; }
+  .gh-form .task-actions button { padding-inline: 6px; }
+  .git-side section:last-child { max-height: 210px; margin-bottom: 0; }
 }

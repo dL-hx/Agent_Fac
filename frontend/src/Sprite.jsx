@@ -1,5 +1,4 @@
 import { memo } from 'react'
-import { crew } from './factory'
 
 // One set of paint servers and silhouettes for the crew, cards and details.
 const shapes = {
@@ -40,8 +39,10 @@ export const SpriteLibrary = memo(function SpriteLibrary() {
   )
 })
 
-export const Sprite = memo(function Sprite({ id }) {
-  const { shape, color } = crew[id]
+export const spriteShapes = Object.keys(shapes)
+
+export const Sprite = memo(function Sprite({ agent }) {
+  const { id = 0, shape, color } = agent
   return (
     <span className="sprite" aria-hidden="true" style={{ color, '--offset': `-${(id * 1.37).toFixed(2)}s` }}>
       <svg viewBox="0 0 48 48">

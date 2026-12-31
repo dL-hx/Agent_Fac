@@ -31,7 +31,9 @@ export const crew = [
   ['Nova', '#7549f5', 'orb'],
   ['Igor', '#ffae25', 'pentagon'],
   ['Lena', '#f6976c', 'gem'],
-].map(([name, color, shape], id) => ({ id, name, color, shape }))
+].map(([name, color, shape], id) => ({
+  id, name, color, shape, enabled: true, role: '', prompt: '', modelId: '',
+}))
 
 const jobs = [
   ['Ship welcome tour', 'Feature'], ['Update navigation', 'Design'],

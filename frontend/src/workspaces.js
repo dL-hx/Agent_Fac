@@ -7,7 +7,7 @@ const activeKey = 'openbot.activeWorkspace'
 
 function blank(workspace, sources, models) {
   return {
-    workspace, sources, models, defaultModelId: models[0].id,
+    workspace, sources, models, crew, defaultModelId: models[0].id,
     tasks: [], totals: crew.map(() => 0), events: [], paused: false,
     speed: 1, auto: false, nextTaskId: 1,
   }
@@ -22,7 +22,7 @@ function load(models) {
       if (!key.startsWith(prefix)) continue
       const data = JSON.parse(localStorage.getItem(key))
       if (data?.workspace?.id && data.models?.length && Array.isArray(data.tasks)) {
-        spaces[data.workspace.id] = data
+        spaces[data.workspace.id] = { crew, ...data }
       }
     }
   } catch {
@@ -55,7 +55,10 @@ function reduceSpace(state, action) {
     case 'defaultModel':
       return state.models.some(m => m.id === action.id) ? { ...state, defaultModelId: action.id } : state
     case 'removeModel':
-      return action.id === state.defaultModelId ? state : { ...state, models: state.models.filter(m => m.id !== action.id) }
+      return action.id === state.defaultModelId ? state : {
+        ...state, models: state.models.filter(m => m.id !== action.id),
+        crew: state.crew.map(a => a.modelId === action.id ? { ...a, modelId: '' } : a),
+      }
     default:
       return factoryReducer(state, action)
   }
@@ -64,7 +67,7 @@ function reduceSpace(state, action) {
 function reducer(store, action) {
   const { selected, spaces } = store
   if (action.type === 'sync') {
-    const space = action.space
+    const space = { crew, ...action.space }
     return { ...store, spaces: { ...spaces, [space.workspace.id]: space } }
   }
   if (action.type === 'switch') return { ...store, selected: action.id }

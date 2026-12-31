@@ -28,12 +28,16 @@
   gap: 5px;
 }
 .crew-title > span, .metadata { font-size: 12px; }
+.crew-title a { display: flex; align-items: center; gap: 6px; }
+.crew-title a:hover { color: var(--accent); }
 .crew-title .dot { background: var(--mint); width: 6px; height: 6px; }
 .metadata { gap: 14px; margin-top: 5px; }
 .people {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(74px, 1fr));
+  grid-auto-rows: minmax(74px, 1fr);
+  overflow-y: auto;
   flex: 1;
   min-height: 0;
   margin: 7px -6px -4px;
@@ -47,6 +51,7 @@
   line-height: 1.25;
   container-type: size;
 }
+.worker:focus-visible { outline-offset: -2px; }
 .worker:hover { background: var(--raised); }
 .worker:hover .orbit .sprite { transform: scale(1.08); }
 .orbit { position: relative; width: min(85cqw, 59cqh, 62px); aspect-ratio: 1; margin-bottom: 2px; }
@@ -55,7 +60,7 @@
 .sprite { display: block; flex: none; width: 34px; aspect-ratio: 1; pointer-events: none; }
 .sprite svg { width: 100%; height: 100%; filter: drop-shadow(0 2px 1.5px #0002); }
 .orbit .sprite { position: absolute; inset: 11%; width: 78%; }
-.worker .name { color: var(--body); font-weight: 550; }
+.worker .name { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 100%; color: var(--body); font-weight: 550; }
 .worker-meta { gap: 1px; color: var(--subtle); font: 11px/1.25 var(--mono); }
 .worker-meta svg { margin-left: 2px; color: var(--mint); stroke-width: 2.5; }
 .lane { padding: 0; overflow: hidden; --pad: clamp(7px, .62vw, 12px); }
@@ -160,30 +165,6 @@
 .row svg:last-child { margin-left: auto; }
 .row > span { flex-shrink: 0; }
 .row:hover { color: var(--accent); }
-.crew-row {
-  display: flex;
-  align-items: center;
-  text-align: left;
-  width: 100%;
-  padding: 12px 4px;
-  gap: 14px;
-  border-bottom: 1px solid var(--edge);
-}
-.crew-row:hover { background: var(--surface); }
-.crew-info { min-width: 0; flex: 1; }
-.crew-info > span:not(.track) {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  color: var(--muted);
-  font-size: 12px;
-}
-.crew-info > span:nth-child(2), .crew-info strong {
-  font-size: 14px;
-  color: var(--text);
-  margin-bottom: 3px;
-}
-.crew-info > span:nth-child(2) { overflow-wrap: anywhere; }
 @media (max-width: 1200px) {
   .stat { font-size: 11px; }
   .task-title { font-size: 14px; }

@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef } from 'react'
 import { Check, CircleCheck, CircleDashed, ArrowRight, X } from 'lucide-react'
-import { crew, phases, progress, timeOf, lanes, categories } from './factory'
+import { phases, progress, timeOf, lanes, categories } from './factory'
 import { Sprite } from './Sprite'
 import { useT } from './i18n'
 import { useBoardMotion, useSpriteJumps } from './useBoardMotion'
@@ -16,16 +16,16 @@ export function Category({ task }) {
   )
 }
 
-export function ProgressBar({ task }) {
+export function ProgressBar({ task, agent }) {
   const amount = progress(task)
   return (
     <span className="track" role="progressbar" aria-label={`#${task.id}`} aria-valuenow={amount}>
-      <span style={{ width: amount + '%', background: crew[task.agent].color }} />
+      <span style={{ width: amount + '%', background: agent.color }} />
     </span>
   )
 }
 
-const TaskCard = memo(function TaskCard({ task, open }) {
+const TaskCard = memo(function TaskCard({ task, open, worker }) {
   const t = useT()
   const { phase, id, title, agent } = task
   const active = phase !== 'queue' && phase !== 'review' && phase !== 'done'
@@ -37,9 +37,9 @@ const TaskCard = memo(function TaskCard({ task, open }) {
       {active ? (
         <span className="in-progress">
           <span className="status"><span>{t(phases[phase].label)}</span> <span>{progress(task)}%</span></span>
-          <ProgressBar task={task} />
-          <span className="sprite-slot" data-dock={agent} style={{ '--ink': crew[agent].color }} title={crew[agent].name}>
-            {phase !== 'claim' && <Sprite id={agent} />}
+          <ProgressBar task={task} agent={worker} />
+          <span className="sprite-slot" data-dock={agent} style={{ '--ink': worker.color }} title={worker.name}>
+            {phase !== 'claim' && <Sprite agent={worker} />}
           </span>
         </span>
       ) : phase === 'review' ? (
@@ -60,7 +60,8 @@ function Workstation({ agent, task, total, open }) {
   const t = useT()
   const { id, name, color } = agent
   const away = task && phases[task.phase].lane === 'Working'
-  const assignment = task ? `#${task.id} ${t(task.title)} · ${t(phases[task.phase].label)} ${progress(task)}%` : t('Idle', '空闲')
+  const idle = agent.enabled ? t('Idle','空闲') : t('Disabled','已停用')
+  const assignment = task ? `#${task.id} ${t(task.title)} · ${t(phases[task.phase].label)} ${progress(task)}%` : idle
   const info = `${name} · ${assignment} · ${total} ${t('shipped','项已交付')}`
   return (
     <button className="worker" onClick={() => open({ agent: id })} aria-label={info} title={info}>
@@ -69,16 +70,17 @@ function Workstation({ agent, task, total, open }) {
           <circle cx="24" cy="24" r="22" />
           {task && <circle cx="24" cy="24" r="22" pathLength="100" strokeDasharray={`${progress(task)} 100`} />}
         </svg>
-        {away ? <span className="away-id">#{task.id}</span> : <Sprite id={id} />}
+        {away ? <span className="away-id">#{task.id}</span> : <Sprite agent={agent} />}
       </span>
       <span className="name">{name}</span>
-      <span className="worker-meta">{task ? (away ? progress(task) + '%' : '#' + task.id) : t('Idle','空闲')} <Check size={11} />{total}</span>
+      <span className="worker-meta">{task ? (away ? progress(task) + '%' : '#' + task.id) : idle} <Check size={11} />{total}</span>
     </button>
   )
 }
 
 function Overview({ groups, state, open, children }) {
   const t = useT()
+  const crew = state.crew.filter(agent => !agent.archived)
   const current = new Map(state.tasks.filter(t => t.phase !== 'done').map(t => [t.agent, t]))
   return (
     <aside className="overview">
@@ -92,7 +94,8 @@ function Overview({ groups, state, open, children }) {
         ))}
       </div>
       <section className="panel crew">
-        <div className="crew-title"><h2>{t('Crew')}</h2><span><i className="dot" />{crew.length} {t('online')}</span></div>
+        <div className="crew-title"><h2><a href="#agents" title={t('Manage agents', '管理员工')}>{t('Crew')} <ArrowRight size={14} /></a></h2><span><i className="dot" />{crew.filter(a => a.enabled).length} {t('online')}</span></div>
+        {!crew.length && <a className="empty-lane" href="#agents">+ {t('Add agent', '新增员工')}</a>}
         <div className="people">
           {crew.map(agent => (
             <Workstation key={agent.id} agent={agent} task={current.get(agent.id)}
@@ -132,7 +135,7 @@ export function Board({ groups, state, open, children, actions }) {
                 {lane === 'Shipped' && t('No deliveries yet','暂无交付')}
               </div>
             )}
-            {groups[lane].map(task => <TaskCard key={task.id} task={task} open={open} />)}
+            {groups[lane].map(task => <TaskCard key={task.id} task={task} worker={state.crew[task.agent]} open={open} />)}
           </div>
         </section>
       ))}
@@ -164,14 +167,15 @@ export function Drawer({ title, close, children }) {
 
 export function Details({ view, state, open, close, actions }) {
   const t = useT()
+  const { crew } = state
   const task = state.tasks.find(t => view.task ? t.id === view.task : t.agent === view.agent && t.phase !== 'done')
   if (!task && view.agent != null) return (
     <Drawer title={t('Agent details')} close={close}>
       <div className="profile">
-        <Sprite id={view.agent} />
+        <Sprite agent={crew[view.agent]} />
         <div>
           <h1>{crew[view.agent].name}</h1>
-          <span>{t('Idle','空闲')} · {state.totals[view.agent]} {t('shipped','项已交付')}</span>
+          <span>{crew[view.agent].enabled ? t('Idle','空闲') : t('Disabled','已停用')} · {state.totals[view.agent]} {t('shipped','项已交付')}</span>
         </div>
       </div>
       {state.tasks.filter(item => item.agent === view.agent && item.phase === 'done').slice(0,8).map(item => (
@@ -191,7 +195,7 @@ export function Details({ view, state, open, close, actions }) {
     <Drawer key={task.id + '-' + (view.task ? 'task' : 'agent')} title={t(view.task ? 'Task details' : 'Agent details')} close={close}>
       {agent && (
         <div className="profile">
-          <Sprite id={agent.id} />
+          <Sprite agent={agent} />
           <div><h1>{agent.name}</h1><span>{state.totals[agent.id]} {t('shipped','项已交付')}</span></div>
         </div>
       )}
@@ -200,7 +204,7 @@ export function Details({ view, state, open, close, actions }) {
         <h1>{t(task.title)}</h1>
         <p>{task.source}</p>
         <div className="detail-status">{t(phases[task.phase].label)} <strong>{progress(task)}%</strong></div>
-        {agent && <ProgressBar task={task} />}
+        {agent && <ProgressBar task={task} agent={agent} />}
         {task.phase === 'done' && <p>{timeOf(task.finished, true)}</p>}
       </div>
       {actions?.(task)}
@@ -214,31 +218,6 @@ export function Details({ view, state, open, close, actions }) {
           ))}
         </>
       )}
-    </Drawer>
-  )
-}
-
-export function CrewList({ state, open, close }) {
-  const t = useT()
-  const current = new Map(state.tasks.filter(item => item.phase !== 'done').map(item => [item.agent, item]))
-  return (
-    <Drawer title={t('Crew') + ' · ' + crew.length + ' ' + t('online')} close={close}>
-      {crew.map(({ id, name }) => {
-        const task = current.get(id)
-        return (
-          <button className="crew-row" key={id} onClick={() => open({ agent: id })}>
-            <Sprite id={id} />
-            <span className="crew-info">
-              <span><strong>{name}</strong>{state.totals[id]} {t('shipped', '项已交付')}</span>
-              {task ? <>
-                <span>#{task.id} {t(task.title)}</span>
-                <span>{t(phases[task.phase].label)}<b>{progress(task)}%</b></span>
-                <ProgressBar task={task} />
-              </> : <span>{t('Idle','空闲')}</span>}
-            </span>
-          </button>
-        )
-      })}
     </Drawer>
   )
 }

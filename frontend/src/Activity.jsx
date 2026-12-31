@@ -1,6 +1,6 @@
 import { memo, useState } from 'react'
 import { Activity, ArrowRight, ChevronRight, Pause, Play, Search, UserRound } from 'lucide-react'
-import { crew, timeOf } from './factory'
+import { timeOf } from './factory'
 import { useT } from './i18n'
 import { Sprite } from './Sprite'
 import './activity.css'
@@ -74,16 +74,15 @@ export function ActivityChart({ state, onClick }) {
   return <MovementPlot events={state.events} onClick={onClick} />
 }
 
-function EventDetail({ event }) {
+function EventDetail({ event, agent }) {
   const t = useT()
   const [name, translated, color] = actions[event.phase]
-  const agent = crew[event.agent]
   return (
     <>
       <time>{timeOf(event.at, true)}</time>
       <span className="event-actor">
-        {agent ? <Sprite id={agent.id} /> : <UserRound size={16} />}
-        {agent?.name ?? t('You', '你')}
+        {agent ? <Sprite agent={agent} /> : <UserRound size={16} />}
+        <span title={agent?.name}>{agent?.name ?? t('You', '你')}</span>
       </span>
       <span className="event-action" style={{ color: `var(--${color})` }}>
         {t(name, translated)}
@@ -101,17 +100,17 @@ export function ActivityTicker({ state, onClick }) {
     <button type="button" className="activity-ticker" onClick={onClick}>
       <Activity size={16} style={{ color: state.paused ? 'var(--amber)' : 'var(--mint)' }} />
       <strong>{state.paused ? t('Paused', '已暂停') : t('Activity', '实时动态')}</strong>
-      {latest && <span className="ticker-line" key={latest.id}><EventDetail event={latest} /></span>}
+      {latest && <span className="ticker-line" key={latest.id}><EventDetail event={latest} agent={state.crew[latest.agent]} /></span>}
       <ArrowRight size={15} />
     </button>
   )
 }
 
-const EventRow = memo(function EventRow({ event, available, open }) {
+const EventRow = memo(function EventRow({ event, agent, available, open }) {
   return (
     <button type="button" className="event-row" disabled={!available}
       onClick={() => open({ task: event.taskId })}>
-      <EventDetail event={event} />
+      <EventDetail event={event} agent={agent} />
       {available && <ChevronRight size={15} />}
     </button>
   )
@@ -142,7 +141,7 @@ export function ActivityPage({ state, open }) {
         <select value={actor} aria-label={t('Filter by agent', '筛选员工')} onChange={e => setActor(e.target.value)}>
           <option value="">{t('Everyone', '全部成员')}</option>
           <option value="you">{t('You', '我的操作')}</option>
-          {crew.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+          {state.crew.map(agent => <option key={agent.id} value={agent.id}>{agent.name}{agent.archived && t(' (removed)', '（已移除）')}</option>)}
         </select>
         <select value={phase} aria-label={t('Filter by event', '筛选动态')} onChange={e => setPhase(e.target.value)}>
           <option value="">{t('All events', '全部动态')}</option>
@@ -156,7 +155,7 @@ export function ActivityPage({ state, open }) {
       </div>
       <div className="event-stream" key={`${actor}/${phase}/${query}`}>
         {events.map(event => (
-          <EventRow key={event.id} event={event} available={available.has(event.taskId)} open={open} />
+          <EventRow key={event.id} event={event} agent={state.crew[event.agent]} available={available.has(event.taskId)} open={open} />
         ))}
         {!events.length && <p>{t('No matching events', '暂无匹配的活动记录')}</p>}
       </div>

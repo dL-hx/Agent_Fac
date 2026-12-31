@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowUpRight, Building2, Check, Flag, Pencil, Plus, Search, UserRound } from 'lucide-react'
 import { Category, Drawer, ProgressBar } from './Board'
 import { Sprite } from './Sprite'
-import { categories, crew, phases, progress } from './factory'
+import { categories, phases, progress } from './factory'
 import { useT } from './i18n'
 import './tasks.css'
 
@@ -38,7 +38,7 @@ export function TaskBrief({ task, state }) {
         <dt>{t('Workspace', '工作区')}</dt><dd>{state.workspace.name}</dd>
         <dt>{t('Priority', '优先级')}</dt><dd><Priority value={task.priority} /></dd>
         <dt>{t('Model', '模型')}</dt>
-        <dd>{model ? (
+        <dd>{task.useAgentModel && task.phase === 'queue' ? t('Assigned agent’s model', '跟随接单员工') : model ? (
           <>
             {model.name}
             <small>{[model.provider, model.model].filter(Boolean).join(' · ')}</small>
@@ -57,16 +57,16 @@ export function TaskBrief({ task, state }) {
 
 function TaskPreview({ task, state, open }) {
   const t = useT()
-  const agent = crew[task.agent]
+  const agent = state.crew[task.agent]
   return (
     <article className="task-preview">
       <div className="card-meta"><span className="number">#{task.id} · {task.source}</span><Category task={task} /></div>
       <h2>{t(task.title)}</h2>
       <div className="task-assignee">
-        {agent ? <><Sprite id={agent.id} />{agent.name}</> : <><UserRound size={16} />{t('Unassigned', '未分配')}</>}
+        {agent ? <><Sprite agent={agent} />{agent.name}</> : <><UserRound size={16} />{t('Unassigned', '未分配')}</>}
         <span>{t(phases[task.phase].label)} · {progress(task)}%</span>
       </div>
-      {agent && <ProgressBar task={task} />}
+      {agent && <ProgressBar task={task} agent={agent} />}
       <div className="task-actions">
         <button className="primary" onClick={() => open({ task: task.id })}>
           {t('Task details')}<ArrowUpRight size={15} />
@@ -84,6 +84,7 @@ function TaskPreview({ task, state, open }) {
 
 export function Tasks({ state, open }) {
   const t = useT()
+  const { crew } = state
   const [query, setQuery] = useState('')
   const [phase, setPhase] = useState('')
   const [priority, setPriority] = useState('')
@@ -146,7 +147,7 @@ export function Tasks({ state, open }) {
                   <i className="dot" />{t(phases[task.phase].label)}
                 </span>
                 <span className="tasks-owner">
-                  {crew[task.agent] ? <><Sprite id={task.agent} />{crew[task.agent].name}</> : t('Unassigned', '未分配')}
+                  {crew[task.agent] ? <><Sprite agent={crew[task.agent]} /><span>{crew[task.agent].name}</span></> : t('Unassigned', '未分配')}
                 </span>
               </button>
             ))}
@@ -176,6 +177,7 @@ export function TaskEditor({ state, task, dispatch, open, close }) {
     close()
   }
   const savedModel = task?.model
+  const canFollow = !task || task.phase === 'queue'
   const removed = savedModel && !state.models.some(model => model.id === savedModel.id)
   const sources = task?.source && !state.sources.includes(task.source) ? [task.source, ...state.sources] : state.sources
   if (task?.phase === 'done') {
@@ -194,6 +196,7 @@ export function TaskEditor({ state, task, dispatch, open, close }) {
       type: task ? 'edit' : 'create', id: task?.id, title: title.trim(),
       description: data.get('description').trim(), acceptance: data.get('acceptance').trim(),
       priority: data.get('priority'), modelId: data.get('modelId'), source: data.get('source'),
+      useAgentModel: data.get('modelId') === 'agent',
       category: data.get('category'), now: Date.now(),
     })
     open({ task: task?.id ?? state.nextTaskId })
@@ -230,7 +233,8 @@ export function TaskEditor({ state, task, dispatch, open, close }) {
           </select>
         </label>
         <label>{t('Model', '模型')}
-          <select name="modelId" defaultValue={savedModel?.id ?? state.defaultModelId}>
+          <select name="modelId" defaultValue={canFollow && task?.useAgentModel ? 'agent' : savedModel?.id ?? state.defaultModelId}>
+            {canFollow && <option value="agent">{t('Assigned agent’s model', '跟随接单员工')}</option>}
             {removed && <option value={savedModel.id}>{savedModel.name} · {t('Removed', '已移除')}</option>}
             {!removed && !state.models.length && <option value="">{t('Unassigned', '未分配')}</option>}
             {state.models.map(model => (

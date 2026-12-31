@@ -3,8 +3,9 @@ import { LayoutGrid, Users, Boxes, Clock3, CheckCheck, Activity, Settings2, Fold
 import { ThemeSwitch } from './Theme'
 import { LanguageSwitch, useT } from './i18n'
 import { SpriteLibrary } from './Sprite'
-import { Board, Details, CrewList } from './Board'
-import { crew, groupTasks } from './factory'
+import { Board, Details } from './Board'
+import { Agents } from './Agents'
+import { groupTasks } from './factory'
 import { useWorkspaces } from './workspaces'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { Models, starterModels } from './Models'
@@ -41,6 +42,7 @@ export function App() {
   }, [state.paused])
   const [route, setRoute] = useState(() => window.location.hash.slice(1))
   const pages = {
+    agents: t('AI agents', 'AI 员工管理'),
     tasks: t('Tasks', '任务面板'),
     commits: t('Git commits', 'Git 提交管理'),
     factory: t('Software factory'), activity: t('Activity log','活动记录'), models: t('Configuration','配置中心'),
@@ -91,9 +93,7 @@ export function App() {
         {navLink('tasks', ListChecks)}
         {navLink('commits', GitCommitHorizontal)}
         {navLink('activity', Activity)}
-        <button className="icon-button" onClick={() => open({ crew: true })} title={t('Crew')} aria-label={t('Crew')}>
-          <Users size={20} />
-        </button>
+        {navLink('agents', Users)}
         {navLink('models', Settings2)}
       </nav>
       <main key={state.workspace.id}>
@@ -104,14 +104,15 @@ export function App() {
               <span>GitHub · {t('Local demo only', '仅本地演示')}</span>
               <span className="mock-badge">{t('No remote changes', '不会写入远程仓库')}</span>
             </div> : <div className="metadata">
-              <span><Users size={14} />{crew.length} {t('agents')}</span>
+              <span><Users size={14} />{state.crew.filter(a => !a.archived).length} {t('agents')}</span>
               <span className="source-count"><Boxes size={14} />{state.sources.length} {t('sources')}</span>
               <span><Clock3 size={14} />{state.paused ? t('Paused','已暂停') : t('On a schedule')}</span>
               <span className="mock-badge">{t('Simulation', '模拟运行')}</span>
             </div>}
           </div>
-          {page !== 'models' && page !== 'commits' && <RunControls state={state} dispatch={dispatch} open={open} />}
+          {page !== 'models' && page !== 'commits' && page !== 'agents' && <RunControls state={state} dispatch={dispatch} open={open} />}
         </div>
+        {page === 'agents' && <Agents state={state} dispatch={dispatch} open={open} />}
         {page === 'models' && <Models state={state} dispatch={dispatch} />}
         {page === 'commits' && <Commits state={state} dispatch={dispatch} />}
         {page === 'tasks' && <Tasks state={state} open={open} />}
@@ -131,7 +132,6 @@ export function App() {
         <TaskEditor key={view.edit ?? 'new'} state={state} task={state.tasks.find(item => item.id === view.edit)}
           dispatch={dispatch} open={open} close={close} />
       )}
-      {view?.crew && <CrewList state={state} open={open} close={close} />}
       {(view?.agent != null || view?.task != null) && (
         <Details state={state} view={view} open={open} close={close}
           actions={task => <>

@@ -91,7 +91,48 @@ export function commitChanges(repo, message, id, time) {
   if (!files.length || !message.trim()) return repo
   const remaining = repo.files.filter(f => !repo.selected.includes(f.path))
   return {
-    files: remaining, selected: remaining.map(f => f.path), draft: null,
-    history: [{ id, time, message: message.trim(), files }, ...repo.history],
+    ...repo, files: remaining, selected: remaining.map(f => f.path), draft: null,
+    history: [{ id, time, message: message.trim(), files, target: targetOf(repo) }, ...repo.history],
   }
+}
+
+function targetOf(repo) {
+  return repo.github ? { repository: repo.github.repository, branch: repo.github.branch } : null
+}
+
+export function repositoryName(value) {
+  const name = value.trim().replace(/^https:\/\/github\.com\//i, '').replace(/\/$/, '').replace(/\.git$/i, '')
+  return /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?\/[a-z\d_.-]{1,100}$/i.test(name) &&
+    !name.endsWith('/.') && !name.endsWith('/..') ? name : ''
+}
+
+export function validBranch(branch) {
+  return !!branch && branch !== 'HEAD' && !branch.startsWith('-') && !branch.endsWith('.') &&
+    !/[\s\x00-\x1f\x7f~^:?*\[\\]/.test(branch) && !branch.includes('..') && !branch.includes('@{') &&
+    branch.split('/').every(part => part && !part.startsWith('.') && !part.endsWith('.lock'))
+}
+
+export const defaultTemplate = 'feat: {title} (#{id})'
+
+export function deliveryMessage(template, task) {
+  return template.replace(/\{(title|id)\}/g, (_, key) => task[key])
+}
+
+// A receipt stands in for the task's patch. Never consume unrelated files from manual review.
+export function commitDelivery(state, task, manual) {
+  const project = task.source || state.workspace?.name
+  const repo = state.repos?.[project]
+  const config = repo?.github
+  if (!config?.auto || (config.manualOnly && !manual)) return state
+  if (state.sources.length && !state.sources.includes(project)) return state
+  const author = state.crew[task.agent].name
+  const entry = {
+    id: 'a' + task.id.toString(16).padStart(6, '0'), time: task.finished, taskId: task.id,
+    author, target: targetOf(repo), message: deliveryMessage(config.template, task),
+    files: [file('deliveries/' + task.id + '.md', '', '', '+# ' + task.title + '\n+\n+Approved by ' +
+      (manual ? 'manual review' : 'auto-review') + '\n+Agent: ' + author)],
+  }
+  let automatic = 0
+  const history = [entry, ...repo.history].filter(item => !item.taskId || ++automatic <= 80)
+  return { ...state, repos: { ...state.repos, [project]: { ...repo, history } } }
 }

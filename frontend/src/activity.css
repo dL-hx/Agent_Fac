@@ -57,7 +57,9 @@
   font: 12px var(--mono);
 }
 .event-task > span { margin-right: 5px; }
-.event-actor { color: var(--text); font-weight: 600; flex: none; }
+.event-actor { color: var(--text); font-weight: 600; flex: none; min-width: 0; }
+.event-actor > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticker-line .event-actor { max-width: 120px; }
 .event-action { font-size: 13px; }
 .event-action span { color: var(--muted); }
 
