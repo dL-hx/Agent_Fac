@@ -8,6 +8,8 @@ from typing import Callable, TypeVar, Any
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .migrate import MIGRATION_HEAD
+
 
 DB_PATH = Path(os.getenv("NIGHTSHIFT_DB_PATH", "data/nightshift.db"))
 _DB_WRITE_LOCK = threading.RLock()
@@ -33,12 +35,31 @@ def _connect() -> sqlite3.Connection:
     return connection
 
 
+def _database_at_migration_head() -> bool:
+    """Check the migration marker without loading Alembic on every restart."""
+    if not DB_PATH.is_file():
+        return False
+    connection: sqlite3.Connection | None = None
+    try:
+        connection = sqlite3.connect(DB_PATH, timeout=1)
+        row = connection.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
+        return bool(row and row[0] == MIGRATION_HEAD)
+    except sqlite3.Error:
+        # Missing or malformed migration metadata must go through Alembic so
+        # startup can repair or initialize the database as before.
+        return False
+    finally:
+        if connection is not None:
+            connection.close()
+
+
 @_write_locked
 def init_store() -> None:
-    from .migrate import upgrade
+    if not _database_at_migration_head():
+        from .migrate import upgrade
 
-    os.environ["NIGHTSHIFT_DB_URL"] = f"sqlite:///{DB_PATH.as_posix()}"
-    upgrade()
+        os.environ["NIGHTSHIFT_DB_URL"] = f"sqlite:///{DB_PATH.as_posix()}"
+        upgrade()
     with _connect() as connection:
         connection.executescript(
             """
@@ -176,12 +197,8 @@ def seed_tasks(connection: sqlite3.Connection) -> None:
     rows = [
         ("0408", "Speed up search", "Scout", "low", "Todo"),
         ("0410", "Order search", "Builder", "low", "Todo"),
-        ("0406", "Fix broken tests", "Builder", "medium", "Working"),
-        ("0403", "Cache the reports", "Builder", "low", "Working"),
-        ("0401", "Fix login on Safari", "App tester", "high", "Ready"),
-        ("0436", "Trial ends email", "Reviewer", "medium", "Ready"),
-        ("0429", "Import from a sheet", "Recorder", "low", "Shipped"),
-        ("0432", "Weekly usage email", "Builder", "low", "Shipped"),
+        ("0406", "Fix broken tests", "Builder", "medium", "Todo"),
+        ("0403", "Cache the reports", "Builder", "low", "Todo"),
     ]
     now = datetime.now(timezone.utc).isoformat()
     connection.executemany(
@@ -322,7 +339,7 @@ def factory_state() -> dict[str, object]:
 
 def seed_product_data(connection: sqlite3.Connection) -> None:
     now = datetime.now(timezone.utc).isoformat()
-    for key, value in [("provider", "zhipu"), ("model", "glm-4-flash"), ("base_url", "https://open.bigmodel.cn/api/paas/v4/chat/completions"), ("api_key", ""), ("factory_mode", "manual"), ("approval_policy", "sensitive_only"), ("worker_status", "offline"), ("worker_permission", "disabled"), ("workspace_path", "")]:
+    for key, value in [("provider", "zhipu"), ("model", "glm-4-flash"), ("base_url", "https://open.bigmodel.cn/api/paas/v4/chat/completions"), ("api_key", ""), ("factory_mode", "manual"), ("approval_policy", "sensitive_only"), ("worker_status", "offline"), ("worker_permission", "disabled"), ("workspace_path", ""), ("auto_execute", "false")]:
         connection.execute("INSERT OR IGNORE INTO settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)", (key, value, now))
     if connection.execute("SELECT COUNT(*) FROM proofs").fetchone()[0] == 0:
         connection.executemany(
@@ -356,7 +373,7 @@ def seed_product_data(connection: sqlite3.Connection) -> None:
     if connection.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0:
         connection.executemany(
             "INSERT INTO settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)",
-            [("provider", "zhipu", now), ("model", "glm-4-flash", now), ("base_url", "https://open.bigmodel.cn/api/paas/v4/chat/completions", now), ("api_key", "", now), ("factory_mode", "manual", now), ("approval_policy", "sensitive_only", now), ("worker_status", "offline", now)],
+            [("provider", "zhipu", now), ("model", "glm-4-flash", now), ("base_url", "https://open.bigmodel.cn/api/paas/v4/chat/completions", now), ("api_key", "", now), ("factory_mode", "manual", now), ("approval_policy", "sensitive_only", now), ("worker_status", "offline", now), ("auto_execute", "false", now), ("onebot_config_path", "", now)],
         )
 
 

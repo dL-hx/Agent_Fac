@@ -1,4 +1,8 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+// Keep the default request same-origin.  The Vite dev server proxies /api to
+// the FastAPI service, so a different frontend port does not turn every call
+// into a CORS request.  Deployments can still provide an absolute
+// VITE_API_BASE_URL when a proxy is not available.
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
 export async function apiFetch(path, options = {}) {
   const headers = new Headers(options.headers || {})

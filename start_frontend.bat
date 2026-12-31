@@ -13,7 +13,7 @@ if errorlevel 1 (
 if not defined FRONTEND_HOST set "FRONTEND_HOST=127.0.0.1"
 if not defined FRONTEND_PORT set "FRONTEND_PORT=5173"
 echo Nightshift frontend: http://%FRONTEND_HOST%:%FRONTEND_PORT%
-call npm.cmd --prefix "%ROOT_DIR%frontend" run dev -- --host %FRONTEND_HOST% --port %FRONTEND_PORT%
+call npm.cmd --prefix "%ROOT_DIR%frontend" run dev -- --host %FRONTEND_HOST% --port %FRONTEND_PORT% --strictPort
 set "EXIT_CODE=%ERRORLEVEL%"
 echo.
 echo Frontend stopped with exit code %EXIT_CODE%.

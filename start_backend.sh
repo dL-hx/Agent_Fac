@@ -35,7 +35,19 @@ select_backend_python() {
 PYTHON_BIN="$(select_backend_python)"
 HOST="${BACKEND_HOST:-127.0.0.1}"
 PORT="${BACKEND_PORT:-8000}"
+RELOAD_ARGS=()
+case "${BACKEND_RELOAD:-0}" in
+  0|[fF][aA][lL][sS][eE]) ;;
+  *)
+    # Watch backend source only. The old default scanned the project root,
+    # including backend/.venv and its many site-packages files.
+    RELOAD_ARGS=(--reload --reload-dir "$ROOT_DIR/backend" --reload-exclude "backend/.venv" --reload-exclude ".venv")
+    ;;
+esac
 
 echo "Nightshift backend: http://${HOST}:${PORT}"
 echo "Python: ${PYTHON_BIN}"
-exec "$PYTHON_BIN" -m uvicorn backend.main:app --reload --host "$HOST" --port "$PORT"
+if ((${#RELOAD_ARGS[@]})); then
+  echo "Reload watch: ${ROOT_DIR}/backend"
+fi
+exec "$PYTHON_BIN" -m uvicorn backend.main:app "${RELOAD_ARGS[@]}" --host "$HOST" --port "$PORT"

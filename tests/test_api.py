@@ -61,9 +61,10 @@ def test_settings_redacts_api_key_and_ready_cannot_bypass_review(tmp_path) -> No
     assert settings["api_key"] == ""
     assert settings["api_key_configured"] == "true"
 
-    response = client.post("/api/tasks/0401/approve")
+    task = store.create_task("Review gate fixture", "Builder", "high")
+    response = client.post(f"/api/tasks/{task['task_key']}/approve")
     assert response.json()["ok"] is False
-    assert any(card[3] == "0401" and card[4] != "Shipped" for lane in response.json()["state"]["lanes"] for card in lane["cards"])
+    assert any(card[3] == task["task_key"] and card[4] != "Shipped" for lane in response.json()["state"]["lanes"] for card in lane["cards"])
 
 
 def test_write_routes_require_token_when_configured(monkeypatch, tmp_path) -> None:

@@ -13,4 +13,4 @@ HOST="${FRONTEND_HOST:-127.0.0.1}"
 PORT="${FRONTEND_PORT:-5173}"
 
 echo "Nightshift frontend: http://${HOST}:${PORT}"
-exec npm --prefix "$ROOT_DIR/frontend" run dev -- --host "$HOST" --port "$PORT"
+exec npm --prefix "$ROOT_DIR/frontend" run dev -- --host "$HOST" --port "$PORT" --strictPort

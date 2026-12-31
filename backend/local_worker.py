@@ -14,6 +14,7 @@ import subprocess
 import shlex
 import re
 import difflib
+from urllib.parse import unquote, urlparse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -75,14 +76,24 @@ def local_worker_enabled(settings: dict[str, str] | None = None) -> bool:
 
 def workspace_root(requested: str | None = None) -> Path:
     configured = Path(os.getenv("NIGHTSHIFT_WORKSPACE_ROOT") or Path(__file__).resolve().parent.parent).expanduser().resolve()
-    candidate = Path(requested).expanduser() if requested else configured
-    if requested and not candidate.is_absolute():
+    requested_text = str(requested or "").strip().strip("'\"")
+    if requested_text.lower().startswith("file://"):
+        requested_text = unquote(urlparse(requested_text).path)
+        if re.match(r"^/[A-Za-z]:", requested_text):
+            requested_text = requested_text[1:]
+    candidate = Path(requested_text).expanduser() if requested_text else configured
+    if requested_text and not candidate.is_absolute():
         candidate = configured / candidate
+    # An explicitly selected absolute folder is an operator choice. Relative
+    # selections remain constrained to the configured root, while a selected
+    # absolute folder becomes the root for all subsequent relative file edits.
+    explicitly_selected = bool(requested_text and candidate.is_absolute() and Path(requested_text).expanduser().is_absolute())
     root = candidate.resolve()
-    try:
-        root.relative_to(configured)
-    except ValueError as exc:
-        raise WorkspacePathError("requested workspace must stay inside NIGHTSHIFT_WORKSPACE_ROOT") from exc
+    if not explicitly_selected:
+        try:
+            root.relative_to(configured)
+        except ValueError as exc:
+            raise WorkspacePathError("requested relative workspace must stay inside NIGHTSHIFT_WORKSPACE_ROOT") from exc
     if not root.exists() or not root.is_dir():
         raise WorkspacePathError(f"workspace does not exist: {root}")
     return root

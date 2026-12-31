@@ -27,14 +27,16 @@ def test_review_endpoint_persists_recommendation(monkeypatch, tmp_path: Path) ->
     monkeypatch.delenv('QWEN_API_KEY', raising=False)
     store.DB_PATH = tmp_path / 'review.db'
     store.init_store()
+    task = store.create_task('Review fixture', 'Builder', 'medium')
+    task_key = task['task_key']
 
-    rejected = client.post('/api/tasks/0401/review')
+    rejected = client.post(f'/api/tasks/{task_key}/review')
     assert rejected.status_code == 200
     assert rejected.json()['review']['approved'] is False
     assert rejected.json()['review']['agent'] == 'Reviewer'
 
-    store.complete_task('0401', 'browser and test evidence passed')
-    approved = client.post('/api/tasks/0401/review')
+    store.complete_task(task_key, 'browser and test evidence passed')
+    approved = client.post(f'/api/tasks/{task_key}/review')
     assert approved.status_code == 200
     assert approved.json()['review']['approved'] is True
-    assert len(client.get('/api/tasks/0401/reviews').json()) == 2
+    assert len(client.get(f'/api/tasks/{task_key}/reviews').json()) == 2

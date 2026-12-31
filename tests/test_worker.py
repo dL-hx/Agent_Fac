@@ -70,6 +70,44 @@ def test_workspace_path_cannot_escape(monkeypatch, tmp_path) -> None:
     assert not (tmp_path / 'outside.txt').exists()
 
 
+def test_explicit_absolute_workspace_can_be_selected(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv('NIGHTSHIFT_LOCAL_WORKER_ENABLED', '1')
+    configured = make_repo(tmp_path)
+    selected_parent = tmp_path / 'selected-parent'
+    selected_parent.mkdir()
+    selected = make_repo(selected_parent)
+    monkeypatch.setenv('NIGHTSHIFT_WORKSPACE_ROOT', str(configured))
+    store.DB_PATH = tmp_path / 'absolute.db'
+    store.init_store()
+
+    response = client.post('/api/workspace/edit', json={
+        'workspace': str(selected),
+        'files': {'hello.txt': 'selected\n'},
+        'test_command': 'python -c "print(\'ok\')"',
+    })
+
+    assert response.status_code == 200
+    assert response.json()['ok'] is True
+    assert (selected / 'hello.txt').read_text(encoding='utf-8') == 'selected\n'
+
+
+def test_workspace_path_accepts_file_uri_and_quotes(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv('NIGHTSHIFT_LOCAL_WORKER_ENABLED', '1')
+    root = make_repo(tmp_path)
+    monkeypatch.setenv('NIGHTSHIFT_WORKSPACE_ROOT', str(root))
+    store.DB_PATH = tmp_path / 'file-uri.db'
+    store.init_store()
+
+    response = client.post('/api/workspace/edit', json={
+        'workspace': f'"file:///{str(root).replace(chr(92), "/")}"',
+        'files': {'hello.txt': 'parsed\n'},
+        'test_command': 'python -c "print(\'ok\')"',
+    })
+
+    assert response.status_code == 200
+    assert response.json()['ok'] is True
+
+
 def test_workspace_rejects_unapproved_shell_commands(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv('NIGHTSHIFT_LOCAL_WORKER_ENABLED', '1')
     monkeypatch.setenv('NIGHTSHIFT_WORKSPACE_ROOT', str(make_repo(tmp_path)))

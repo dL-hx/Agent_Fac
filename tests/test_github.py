@@ -37,6 +37,24 @@ def test_github_status_redacts_token(monkeypatch) -> None:
     assert "secret-token" not in response.text
 
 
+def test_github_token_can_be_saved_without_being_returned(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    store.DB_PATH = tmp_path / "github-settings.db"
+    store.init_store()
+
+    response = client.put(
+        "/api/settings",
+        json={"values": {"github_token": "github_pat_test_value", "github_repository": "acme/factory"}},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["github_token"] == ""
+    assert body["github_token_configured"] == "true"
+    assert "github_pat_test_value" not in response.text
+
+
 def test_github_pr_uses_latest_draft(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "secret-token")
     monkeypatch.setenv("GITHUB_REPOSITORY", "acme/factory")

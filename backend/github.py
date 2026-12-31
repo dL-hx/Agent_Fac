@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import ssl
 import time
 from typing import Any
 from urllib.parse import urlencode, urlparse
@@ -19,6 +20,15 @@ import httpx
 
 _REPOSITORY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _OAUTH_STATES: dict[str, float] = {}
+
+
+def _github_verify() -> ssl.SSLContext | bool:
+    """Use the operating-system trust store for local HTTPS interception roots."""
+    try:
+        import truststore
+    except ImportError:
+        return True
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
 
 def _stored_setting(key: str) -> str:
@@ -75,6 +85,7 @@ def github_status() -> dict[str, Any]:
         (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or _stored_setting("github_token")).strip()
     )
     repository = str(os.getenv("GITHUB_REPOSITORY", "") or _stored_setting("github_repository")).strip().strip("/")
+    login = _stored_setting("github_login")
     repository_valid = bool(_REPOSITORY_PATTERN.fullmatch(repository))
     try:
         api_url = _api_url()
@@ -87,6 +98,7 @@ def github_status() -> dict[str, Any]:
         "configured": configured,
         "token_configured": token_configured,
         "repository": repository if repository_valid else "",
+        "login": login,
         "base_branch": os.getenv("GITHUB_BASE_BRANCH", os.getenv("NIGHTSHIFT_PR_BASE", "main")),
         "api_url": api_url,
         "capabilities": ["pull_requests"],
@@ -101,10 +113,10 @@ def authorization_url() -> dict[str, Any]:
     redirect_uri = os.getenv("GITHUB_OAUTH_REDIRECT_URI", "").strip()
     if not client_id or not redirect_uri:
         return {
-            "mode": "personal_access_token",
+            "mode": "connector",
             "configured": False,
-            "url": "https://github.com/settings/personal-access-tokens/new?description=Nightshift%20Factory&contents=write&pull_requests=write",
-            "message": "Configure GITHUB_CLIENT_ID and GITHUB_OAUTH_REDIRECT_URI for OAuth, or create a fine-grained token at the provided GitHub page.",
+            "url": "",
+            "message": "Configure GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, and GITHUB_OAUTH_REDIRECT_URI to enable the GitHub connector.",
         }
     state = secrets.token_urlsafe(24)
     _OAUTH_STATES[state] = time.time()
@@ -124,7 +136,7 @@ async def complete_oauth(code: str, state: str) -> dict[str, Any]:
     if not client_id or not client_secret or not redirect_uri:
         raise GitHubConfigurationError("GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, and GITHUB_OAUTH_REDIRECT_URI are required")
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, verify=_github_verify()) as client:
             token_response = await client.post("https://github.com/login/oauth/access_token", headers={"Accept": "application/json"}, json={"client_id": client_id, "client_secret": client_secret, "code": code, "redirect_uri": redirect_uri})
             token_data = token_response.json()
             if token_response.status_code >= 400 or not token_data.get("access_token"):
@@ -184,7 +196,7 @@ async def create_pull_request(
         "X-GitHub-Api-Version": "2022-11-28",
     }
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, verify=_github_verify()) as client:
             response = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
         raise GitHubAPIError(502, f"GitHub request failed: {type(exc).__name__}") from exc
@@ -234,7 +246,7 @@ async def create_repository(
         "X-GitHub-Api-Version": "2022-11-28",
     }
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, verify=_github_verify()) as client:
             user_response = await client.get(f"{api_url}/user", headers=headers)
             if user_response.status_code >= 400:
                 raise GitHubAPIError(user_response.status_code, "GitHub authentication failed")
@@ -282,12 +294,13 @@ async def test_connection() -> dict[str, Any]:
         "X-GitHub-Api-Version": "2022-11-28",
     }
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with httpx.AsyncClient(timeout=20, verify=_github_verify()) as client:
             response = await client.get(f"{api_url}/user", headers=headers)
     except httpx.HTTPError as exc:
         return {"ok": False, "error": "github_connection_error", "message": type(exc).__name__}
     if response.status_code >= 400:
-        return {"ok": False, "error": "github_api_error", "status_code": response.status_code}
+        message = "GitHub authentication failed" if response.status_code in {401, 403} else f"GitHub API returned HTTP {response.status_code}"
+        return {"ok": False, "error": "github_api_error", "status_code": response.status_code, "message": message}
     try:
         data = response.json()
     except ValueError:

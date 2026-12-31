@@ -4,8 +4,6 @@ import { PageHeader } from '../components/PageHeader'
 import { apiFetch } from '../lib/api'
 import './page.css'
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
-
 export function ActivityPage({ tr }) {
   const [items, setItems] = useState([])
   const [filter, setFilter] = useState('all')

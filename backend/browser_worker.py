@@ -3,7 +3,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
-from playwright.async_api import async_playwright
 
 
 def default_browser_steps(title: str) -> list[dict[str, Any]]:
@@ -91,6 +90,10 @@ async def _run_step(page: Any, step: dict[str, Any], target_url: str, proof_dir:
 
 
 async def run_browser_check(task_key: str, title: str, steps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    # Keep Playwright out of the backend import path. Browser verification is
+    # optional and can be loaded on demand for this endpoint only.
+    from playwright.async_api import async_playwright
+
     target_url = os.getenv("BROWSER_WORKER_URL", "http://127.0.0.1:5173/")
     video_dir = Path(os.getenv("BROWSER_PROOF_DIR", "data/proofs"))
     video_dir.mkdir(parents=True, exist_ok=True)
