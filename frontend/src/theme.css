@@ -71,7 +71,7 @@ body, .surface, .panel, button, a {
   transition: background-color 180ms, color 180ms, border-color 180ms, box-shadow 180ms;
 }
 h1, h2, h3, p { margin: 0; }
-h1 { font-size: 23px; line-height: 1.24; letter-spacing: -.7px; font-weight: 650; }
+h1 { font-size: 22px; line-height: 1.24; font-weight: 650; }
 h2 { font-size: 14px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
 button, a, input, select { font: inherit; color: inherit; }
 button, a {

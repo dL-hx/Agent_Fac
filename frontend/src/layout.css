@@ -17,7 +17,7 @@
   padding: 0 var(--gutter);
   border-bottom: 1px solid var(--line);
 }
-.brand { gap: 10px; font-size: 19px; font-weight: 650; letter-spacing: -.6px; }
+.brand { gap: 10px; font-size: 19px; font-weight: 650; }
 .controls { gap: 10px; }
 .clock { font-size: 16px; font-weight: 600; line-height: 1; }
 .rail {
@@ -44,7 +44,7 @@ main {
   grid-template-columns: minmax(268px, 1.46fr) repeat(4, minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr);
 }
-.panel { min-width: 0; min-height: 0; background: var(--panel); border-radius: 13px; padding: 14px; }
+.panel { min-width: 0; min-height: 0; background: var(--panel); border-radius: 8px; padding: 14px; }
 @media (max-width: 1130px) {
   .factory { --rail: 48px; }
   .workspace { grid-template-columns: 245px repeat(4, minmax(0, 1fr)); }
