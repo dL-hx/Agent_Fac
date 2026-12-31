@@ -12,18 +12,25 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from .browser_worker import run_browser_check
 from .github import GitHubAPIError, GitHubConfigurationError, authorization_url as github_authorization_url, complete_oauth as github_complete_oauth, create_pull_request as github_create_pull_request, create_repository as github_create_repository, github_status as github_public_status, test_connection as github_test_connection
-from .local_worker import LocalWorkerDisabled, WorkspacePathError, add_git_remote, git_publish_snapshot, prepare_pull_request, push_workspace_branch, run_workspace, workspace_root
+from .auto_execution import automatic_execution_enabled, default_test_command, generated_files, normalise_file_plan, selected_workspace
+from .local_worker import LocalWorkerDisabled, WorkspacePathError, add_git_remote, git_publish_snapshot, local_worker_enabled, prepare_pull_request, push_workspace_branch, run_workspace, workspace_root
 from .reviewer import review_task
-from .store import add_activity, add_directive, advance_task, approve_task, claim_task, complete_task, create_task, factory_state, fail_task, get_proof, get_task, init_store, list_activities, list_pull_request_drafts, list_task_reviews, list_table, list_workspace_runs, read_settings, save_pull_request_draft, save_task_review, save_workspace_run, update_settings
+from .store import add_activity, add_directive, advance_task, approve_task, claim_task, complete_task, create_task, factory_state, fail_task, get_proof, get_task, init_store, list_activities, list_pull_request_drafts, list_task_reviews, list_table, list_tasks, list_workspace_runs, read_settings, save_pull_request_draft, save_task_review, save_workspace_run, update_settings
 
 load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("nightshift.factory")
+
+
+async def run_browser_check(task_key: str, title: str, steps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Load the optional Playwright worker only for browser verification."""
+    from .browser_worker import run_browser_check as _run_browser_check
+
+    return await _run_browser_check(task_key, title, steps)
 
 
 def provider_base_url(provider: str) -> str:
@@ -34,7 +41,13 @@ def provider_base_url(provider: str) -> str:
     }.get(provider, "")
 
 app = FastAPI(title="Nightshift Factory API", version="1.0.0")
-app.add_event_handler("startup", init_store)
+# FastAPI 0.165 removed the application-level ``add_event_handler`` helper.
+# Register the synchronous store initializer on the router for newer releases
+# while retaining compatibility with older FastAPI versions used by deployers.
+if hasattr(app, "add_event_handler"):
+    app.add_event_handler("startup", init_store)
+else:
+    app.router.on_startup.append(init_store)
 configured_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
 app.add_middleware(
     CORSMiddleware,
@@ -78,6 +91,8 @@ def _public_settings() -> dict[str, str]:
     values = read_settings()
     values["api_key_configured"] = "true" if values.get("api_key") else "false"
     values["api_key"] = ""
+    values["github_token_configured"] = "true" if values.get("github_token") or os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") else "false"
+    values["github_token"] = ""
     return values
 
 
@@ -129,6 +144,8 @@ class CommandResponse(BaseModel):
     plan: list[PlanItem]
     activity: list[ActivityItem]
     state: dict[str, Any] | None = None
+    auto_started: bool = False
+    workspace: str | None = None
 
 
 class FactoryState(BaseModel):
@@ -267,7 +284,7 @@ async def settings() -> dict[str, str]:
 @app.put("/api/settings", dependencies=[Depends(_write_dependency)])
 async def save_settings(payload: SettingsUpdate) -> dict[str, str]:
     _require_write_access()
-    values = {key: value for key, value in payload.values.items() if key in {"provider", "model", "base_url", "api_key", "factory_mode", "approval_policy", "worker_permission", "workspace_path"}}
+    values = {key: value for key, value in payload.values.items() if key in {"provider", "model", "base_url", "api_key", "factory_mode", "approval_policy", "worker_permission", "workspace_path", "github_token", "github_repository", "auto_execute"}}
     if values.get("provider") and values["provider"] not in {"zhipu", "qwen", "custom"}:
         raise HTTPException(status_code=400, detail="unsupported provider")
     if values.get("approval_policy") and values["approval_policy"] not in {"sensitive_only", "all"}:
@@ -311,12 +328,15 @@ async def workspaces() -> dict[str, object]:
         root = workspace_root()
     except WorkspacePathError as exc:
         return {"root": "", "selected": "", "folders": [], "error": str(exc)}
-    selected = workspace_root(read_settings().get("workspace_path") or None)
     folders = [{"path": str(root), "relative": ".", "name": root.name}]
     ignored = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
     for child in sorted(root.iterdir(), key=lambda item: item.name.lower()):
         if child.is_dir() and child.name not in ignored:
             folders.append({"path": str(child), "relative": child.relative_to(root).as_posix(), "name": child.name})
+    try:
+        selected = workspace_root(read_settings().get("workspace_path") or None)
+    except WorkspacePathError as exc:
+        return {"root": str(root), "selected": "", "folders": folders, "error": str(exc)}
     return {"root": str(root), "selected": str(selected), "folders": folders}
 
 
@@ -335,10 +355,15 @@ async def github_authorize() -> dict[str, object]:
     return github_authorization_url()
 
 
-@app.get("/api/github/oauth/callback")
-async def github_oauth_callback(code: str = "", state: str = "") -> dict[str, object]:
+@app.get("/api/github/oauth/callback", response_model=None)
+async def github_oauth_callback(code: str = "", state: str = "") -> dict[str, object] | RedirectResponse:
     try:
-        return await github_complete_oauth(code, state)
+        result = await github_complete_oauth(code, state)
+        redirect_url = os.getenv("GITHUB_OAUTH_SUCCESS_URL", "http://127.0.0.1:5173/settings").strip()
+        if redirect_url:
+            separator = "&" if "?" in redirect_url else "?"
+            return RedirectResponse(url=f"{redirect_url}{separator}github=connected", status_code=303)
+        return result
     except GitHubConfigurationError as exc:
         return {"ok": False, "error": "github_oauth_config", "message": str(exc)}
     except GitHubAPIError as exc:
@@ -695,8 +720,78 @@ async def github_publish(task_key: str, payload: GitHubPublishRequest) -> dict[s
     return {"ok": True, **result, "activity": list_activities()}
 
 
-@app.post("/api/command", dependencies=[Depends(_write_dependency)])
-async def command(payload: CommandRequest) -> CommandResponse:
+async def _auto_execute_tasks(tasks: list[dict[str, Any]], command_text: str, settings: dict[str, str], context: dict[str, Any] | None = None) -> None:
+    """Run a planned request in the background through the local worker."""
+    context = context or {}
+    if not settings.get("workspace_path"):
+        add_activity("Gatekeeper", "自动执行已跳过：请先在设置中选择工作区")
+        return
+    base_files = normalise_file_plan(context.get("files"))
+    test_command = default_test_command(settings, context.get("test_command"))
+    for index, planned in enumerate(tasks):
+        task_key = str(planned.get("task_key", ""))
+        task = claim_task(task_key)
+        if not task:
+            continue
+        files = dict(base_files) if base_files else generated_files(command_text, task, index)
+        try:
+            result = await asyncio.to_thread(
+                run_workspace,
+                files=files,
+                test_command=test_command,
+                requested_workspace=selected_workspace(settings),
+                timeout_seconds=int(context.get("timeout_seconds") or 120),
+                settings=settings,
+            )
+            save_workspace_run(task_key, "succeeded" if result.passed else "failed", result.as_dict())
+            if result.passed:
+                complete_task(task_key, f"Automatic worker wrote {len(result.edited_files)} file(s) in {result.workspace}", "")
+                completed = get_task(task_key) or task
+                review_result = await review_task(completed, get_proof(f"proof-{task_key}"), list_workspace_runs(task_key)[0], settings)
+                save_task_review(task_key, review_result)
+                approved = approve_task(task_key)
+                written = ", ".join(result.edited_files[:3])
+                if approved:
+                    add_activity("Gatekeeper", f"{task['title']} 已写入 {written}，自动审核并发货")
+                else:
+                    add_activity(task["role"], f"{task['title']} 已写入 {written} 并等待审批")
+            else:
+                fail_task(task_key, f"自动执行测试失败：return code {result.test_returncode}")
+                add_activity("Gatekeeper", f"{task['title']} 自动执行失败")
+        except (LocalWorkerDisabled, WorkspacePathError, ValueError, OSError) as exc:
+            fail_task(task_key, str(exc))
+            add_activity("Gatekeeper", f"{task['title']} 自动执行失败：{type(exc).__name__}")
+
+
+def _start_auto_execution(plan: list[PlanItem], command_text: str, settings: dict[str, str], context: dict[str, Any] | None = None) -> bool:
+    if not automatic_execution_enabled(settings, context):
+        return False
+    if not local_worker_enabled(settings):
+        add_activity("Gatekeeper", "自动执行未启动：请先启用本地 Worker 权限")
+        return False
+    if not selected_workspace(settings):
+        add_activity("Gatekeeper", "自动执行未启动：请先选择目标工作区")
+        return False
+    tasks = []
+    for item in plan:
+        task = get_task_by_title(item.title)
+        if task:
+            tasks.append(task)
+    if not tasks:
+        return False
+    asyncio.create_task(_auto_execute_tasks(tasks, command_text, settings, context))
+    return True
+
+
+def get_task_by_title(title: str) -> dict[str, Any] | None:
+    """Resolve the newest planned task without exposing a new public route."""
+    for task in list_tasks():
+        if str(task.get("title")) == str(title):
+            return task
+    return None
+
+
+async def _create_command(payload: CommandRequest) -> CommandResponse:
     settings = read_settings()
     provider = settings.get("provider") or os.getenv("MODEL_PROVIDER", "zhipu")
     api_key = settings.get("api_key") or (os.getenv("ZHIPUAI_API_KEY") if provider == "zhipu" else os.getenv("QWEN_API_KEY") if provider == "qwen" else os.getenv("OPENAI_API_KEY"))
@@ -738,6 +833,19 @@ async def command(payload: CommandRequest) -> CommandResponse:
         add_directive(payload.command, "fallback")
         add_activity("Gatekeeper", "智谱不可用，已用本地编排继续")
         return CommandResponse(ok=False, mode="fallback", message=f"智谱请求失败，已用本地编排继续。{type(exc).__name__}", plan=plan, activity=[ActivityItem(**item) for item in list_activities()], state=factory_state())
+
+
+@app.post("/api/command", dependencies=[Depends(_write_dependency)])
+async def command(payload: CommandRequest) -> CommandResponse:
+    """Plan a request, then optionally run every planned task automatically."""
+    response = await _create_command(payload)
+    settings = read_settings()
+    started = _start_auto_execution(response.plan, payload.command, settings, payload.context)
+    response.auto_started = started
+    response.workspace = settings.get("workspace_path") if started else None
+    if started:
+        response.message = f"任务已创建，自动执行已启动，文件将写入 {settings.get('workspace_path')}"
+    return response
 
 
 def local_plan(command: str) -> list[dict[str, str]]:
