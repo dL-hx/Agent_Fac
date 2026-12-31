@@ -160,6 +160,30 @@
 .row svg:last-child { margin-left: auto; }
 .row > span { flex-shrink: 0; }
 .row:hover { color: var(--accent); }
+.crew-row {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  padding: 12px 4px;
+  gap: 14px;
+  border-bottom: 1px solid var(--edge);
+}
+.crew-row:hover { background: var(--surface); }
+.crew-info { min-width: 0; flex: 1; }
+.crew-info > span:not(.track) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.crew-info > span:nth-child(2), .crew-info strong {
+  font-size: 14px;
+  color: var(--text);
+  margin-bottom: 3px;
+}
+.crew-info > span:nth-child(2) { overflow-wrap: anywhere; }
 @media (max-width: 1200px) {
   .stat { font-size: 11px; }
   .task-title { font-size: 14px; }

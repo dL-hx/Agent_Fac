@@ -1,9 +1,9 @@
-import { useState, useEffect, useReducer } from 'react'
+import { useState, useEffect, useReducer, useEffectEvent } from 'react'
 import { LayoutGrid, Users, Boxes, Clock3, CheckCheck, Activity } from 'lucide-react'
 import { ThemeSwitch } from './Theme'
 import { LanguageSwitch, useT } from './i18n'
 import { SpriteLibrary } from './Sprite'
-import { Board, Details } from './Board'
+import { Board, Details, CrewList } from './Board'
 import { crew, groupTasks, sources } from './factory'
 import { factoryReducer, initFactory } from './engine'
 import { NewTask, RunControls, TaskFlow } from './Workflow'
@@ -25,12 +25,15 @@ function Clock() {
 export function App() {
   const t = useT()
   const [state, dispatch] = useReducer(factoryReducer, undefined, initFactory)
+  const [view, open] = useState(null)
+  const tick = useEffectEvent(() => {
+    dispatch({ type: 'tick', now: Date.now(), holdTask: view?.task, holdAgent: view?.agent })
+  })
   useEffect(() => {
     if (state.paused) return
-    const timer = setInterval(() => dispatch({ type: 'tick', now: Date.now() }), 500)
+    const timer = setInterval(() => tick(), 500)
     return () => clearInterval(timer)
   }, [state.paused])
-  const [view, open] = useState(null)
   const [activity, setActivity] = useState(() => window.location.hash === '#activity')
   useEffect(() => {
     function navigate() {
@@ -70,6 +73,9 @@ export function App() {
           aria-current={activity ? 'page' : undefined} aria-label={t('Activity log','活动记录')} title={t('Activity log','活动记录')}>
           <Activity size={20} />
         </a>
+        <button className="icon-button" onClick={() => open({ crew: true })} title={t('Crew')} aria-label={t('Crew')}>
+          <Users size={20} />
+        </button>
       </nav>
       <main>
         <div className="board-heading">
@@ -92,9 +98,12 @@ export function App() {
           </>
         )}
       </main>
-      {view?.create ? <NewTask state={state} dispatch={dispatch} open={open} close={close} />
-        : view && <Details state={state} view={view} open={open} close={close}
-            actions={task => <TaskFlow task={task} dispatch={dispatch} close={close} />} />}
+      {view?.create && <NewTask state={state} dispatch={dispatch} open={open} close={close} />}
+      {view?.crew && <CrewList state={state} open={open} close={close} />}
+      {(view?.agent != null || view?.task != null) && (
+        <Details state={state} view={view} open={open} close={close}
+          actions={task => <TaskFlow task={task} dispatch={dispatch} close={close} />} />
+      )}
     </div>
   )
 }

@@ -162,7 +162,7 @@ export function Details({ view, state, open, close, actions }) {
   )
   const agent = crew[task.agent]
   return (
-    <Drawer title={t(view.task ? 'Task details' : 'Agent details')} close={close}>
+    <Drawer key={task.id + '-' + (view.task ? 'task' : 'agent')} title={t(view.task ? 'Task details' : 'Agent details')} close={close}>
       {agent && (
         <div className="profile">
           <Sprite id={agent.id} />
@@ -188,6 +188,29 @@ export function Details({ view, state, open, close, actions }) {
           ))}
         </>
       )}
+    </Drawer>
+  )
+}
+
+export function CrewList({ state, open, close }) {
+  const t = useT()
+  const current = new Map(state.tasks.filter(item => item.phase !== 'done').map(item => [item.agent, item]))
+  return (
+    <Drawer title={t('Crew') + ' · ' + crew.length + ' ' + t('online')} close={close}>
+      {crew.map(({ id, name }) => {
+        const task = current.get(id)
+        return (
+          <button className="crew-row" key={id} onClick={() => open({ agent: id })}>
+            <Sprite id={id} />
+            <span className="crew-info">
+              <span><strong>{name}</strong>{state.totals[id]} {t('shipped', '项已交付')}</span>
+              <span>#{task.id} {t(task.title)}</span>
+              <span>{t(phases[task.phase].label)}<b>{progress(task)}%</b></span>
+              <ProgressBar task={task} />
+            </span>
+          </button>
+        )
+      })}
     </Drawer>
   )
 }

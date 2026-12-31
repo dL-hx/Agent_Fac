@@ -13,8 +13,7 @@
   display: flex;
   align-items: center;
 }
-.movement-labels { gap: 10px; }
-.movement-labels { white-space: nowrap; }
+.movement-labels { gap: 10px; white-space: nowrap; }
 .movement-labels strong { margin-right: auto; font-size: 14px; font-weight: 600; color: var(--text); }
 .movement-labels > span { gap: 5px; }
 .movement-labels i { width: 6px; height: 6px; border-radius: 2px; background: var(--purple); }
@@ -133,9 +132,8 @@
   .event-row > svg { grid-area: 1 / 3; }
   .ticker-line { gap: 6px; margin: 0; padding-left: 7px; }
   .ticker-line time, .ticker-line .event-action span, .activity-ticker > strong { display: none; }
-  .ticker-line .event-action { font-size: 12px; }
+  .ticker-line .event-action { font-size: 12px; flex: none; }
   .ticker-line .event-task { min-width: 0; }
-  .ticker-line .event-action { flex: none; }
   .ticker-line .event-actor { gap: 4px; }
 }
 @media (min-width: 641px) and (max-width: 735px) {

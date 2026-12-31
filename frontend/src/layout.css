@@ -26,7 +26,7 @@
   padding: 16px 0;
   border-right: 1px solid var(--line);
 }
-.rail .icon-button { width: 38px; height: 38px; border-radius: 10px; }
+.rail .icon-button { width: 38px; height: 38px; }
 :root[data-theme="light"] .rail .icon-button:is(.current, :hover) { background: var(--raised); }
 main {
   background: var(--canvas);

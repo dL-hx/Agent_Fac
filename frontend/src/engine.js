@@ -74,7 +74,8 @@ function advance(state, action) {
     if (task.phase === 'queue' || task.phase === 'done') continue
     const reviewing = task.phase === 'review'
     const selected = reviewing && (action.type === 'approveAll' || task.id === action.id)
-    if (ticking ? reviewing && !state.auto : !selected) {
+    const held = !state.auto || task.id === action.holdTask || task.agent === action.holdAgent
+    if (ticking ? reviewing && held : !selected) {
       active.push(task)
       continue
     }
