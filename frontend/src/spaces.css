@@ -1,0 +1,36 @@
+.ws-toggle, .ws-select, .ws-line { display: flex; align-items: center; gap: 10px; }
+.ws-toggle { margin: 0 auto 0 18px; min-width: 0; font-size: 13px; color: var(--body); padding: 7px 10px; border-radius: 6px; }
+.ws-toggle:hover, .ws-select:hover { background: var(--surface); }
+.ws-toggle span { white-space: nowrap; max-width: 265px; text-overflow: ellipsis; overflow: hidden; }
+.ws-line { border-bottom: 1px solid var(--edge); }
+.ws-select { flex: 1; padding: 14px 6px; text-align: left; min-width: 0; }
+.ws-select > span { flex: 1; min-width: 0; }
+.ws-select[aria-pressed=true] svg { color: var(--accent); }
+.ws-select small { display: block; color: var(--muted); margin-top: 4px; }
+.ws-create { margin-top: 18px; }
+.ws-form, .ws-form label { display: grid; gap: 16px; }
+.ws-form label { gap: 6px; }
+.ws-form :is(input,textarea) {
+  color: var(--text);
+  background: var(--canvas);
+  border: 1px solid var(--edge);
+  padding: 10px;
+  font: inherit;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  border-radius: 6px;
+}
+.ws-form [role=alert], .save-error { color: var(--rose); }
+.save-error { position: fixed; left: 8px; bottom: 8px; background: var(--surface); padding: 10px; z-index: 30; }
+.metadata .mock-badge { color: var(--amber); }
+.rail a:last-child { margin-top: auto; }
+@media (max-width: 640px) {
+  .topbar .clock, .metadata .source-count { display: none; }
+  .controls { gap: 0; }
+  .ws-toggle { margin-left: 5px; gap: 4px; padding: 6px; }
+  .rail a:last-child { margin: 0 0 0 auto; }
+}
+@media (max-width: 370px) {
+  .ws-toggle > svg:first-child { display: none; }
+}

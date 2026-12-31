@@ -125,7 +125,12 @@ export function Board({ groups, state, open, children, actions }) {
           </div>
           <div className="cards">
             {groups[lane].length === 0 && (
-              <div className="empty-lane">{lane === 'Ready' ? t('No pending reviews','暂无待审核任务') : t('No active tasks','暂无进行中的任务')}</div>
+              <div className="empty-lane">
+                {lane === 'Todo' && <button className="secondary" onClick={() => open({create:true})}>+ {t('New task','新建任务')}</button>}
+                {lane === 'Ready' && t('No pending reviews','暂无待审核任务')}
+                {lane === 'Working' && t('No active tasks','暂无进行中的任务')}
+                {lane === 'Shipped' && t('No deliveries yet','暂无交付')}
+              </div>
             )}
             {groups[lane].map(task => <TaskCard key={task.id} task={task} open={open} />)}
           </div>
@@ -160,6 +165,22 @@ export function Drawer({ title, close, children }) {
 export function Details({ view, state, open, close, actions }) {
   const t = useT()
   const task = state.tasks.find(t => view.task ? t.id === view.task : t.agent === view.agent && t.phase !== 'done')
+  if (!task && view.agent != null) return (
+    <Drawer title={t('Agent details')} close={close}>
+      <div className="profile">
+        <Sprite id={view.agent} />
+        <div>
+          <h1>{crew[view.agent].name}</h1>
+          <span>{t('Idle','空闲')} · {state.totals[view.agent]} {t('shipped','项已交付')}</span>
+        </div>
+      </div>
+      {state.tasks.filter(item => item.agent === view.agent && item.phase === 'done').slice(0,8).map(item => (
+        <button key={item.id} className="row" onClick={() => open({ task: item.id })}>
+          <span>#{item.id}</span>{t(item.title)}<ArrowRight size={16} />
+        </button>
+      ))}
+    </Drawer>
+  )
   if (!task) return (
     <Drawer title={t('Task details')} close={close}>
       #{view.task} · {t('Archived', '已归档')}
@@ -209,9 +230,11 @@ export function CrewList({ state, open, close }) {
             <Sprite id={id} />
             <span className="crew-info">
               <span><strong>{name}</strong>{state.totals[id]} {t('shipped', '项已交付')}</span>
-              <span>#{task.id} {t(task.title)}</span>
-              <span>{t(phases[task.phase].label)}<b>{progress(task)}%</b></span>
-              <ProgressBar task={task} />
+              {task ? <>
+                <span>#{task.id} {t(task.title)}</span>
+                <span>{t(phases[task.phase].label)}<b>{progress(task)}%</b></span>
+                <ProgressBar task={task} />
+              </> : <span>{t('Idle','空闲')}</span>}
             </span>
           </button>
         )

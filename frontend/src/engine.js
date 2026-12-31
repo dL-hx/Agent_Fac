@@ -1,10 +1,27 @@
-import { categories, createFactory, makeTask, phases, sources } from './factory.js'
+import { categories, createFactory, crew, makeTask, phases, sources } from './factory.js'
 
 const flow = ['claim', 'code', 'fix', 'test', 'review', 'done']
 const durations = { claim: 3200, code: 8200, fix: 4400, test: 5000, review: 9200 }
 const queueSize = 8
 const historyLimit = 80
 const eventLimit = 160
+const priorityOrder = { high: 0, normal: 1, low: 2 }
+
+function modelSnapshot(state, modelId, current) {
+  if (current && (!modelId || modelId === current.id)) return current
+  const models = state.models ?? []
+  const model = models.find(m => m.id === modelId)
+    ?? models.find(m => m.id === state.defaultModelId)
+    ?? models[0]
+  return model ? structuredClone(model) : null
+}
+
+function example(task, state) {
+  return {
+    ...task, custom: false, description: '', acceptance: '', priority: 'normal',
+    model: modelSnapshot(state),
+  }
+}
 
 function duration(task, phase = task.phase) {
   // Stagger agents even after a batch approval, without randomness in the reducer.
@@ -23,7 +40,7 @@ function appendEvents(events, incoming) {
   return additions.reverse().concat(events).slice(0, eventLimit)
 }
 
-export function initFactory(now = Date.now()) {
+export function initFactory(now = Date.now(), options = {}) {
   const { tasks, totals } = createFactory(now)
   const history = []
   for (const task of tasks) {
@@ -39,24 +56,68 @@ export function initFactory(now = Date.now()) {
     }
   }
   return {
-    tasks, totals, events: appendEvents([], history.sort((a, b) => a.at - b.at)),
+    tasks: tasks.map(task => example(task, options)), totals,
+    events: appendEvents([], history.sort((a, b) => a.at - b.at)),
     paused: false, speed: 1, auto: true,
     nextTaskId: Math.max(...tasks.map(task => task.id)) + 1,
   }
 }
 
-function createTask(state, action) {
+function saveTask(state, action) {
+  const editing = action.type === 'edit'
+  const existing = editing ? state.tasks.find(task => task.id === action.id) : null
+  if (editing && (!existing || existing.phase === 'done')) return state
   const title = action.title?.trim()
   if (!title) return state
-  const id = state.nextTaskId
+  const available = state.sources ?? sources
   const task = {
-    ...makeTask(id), title,
-    source: sources.includes(action.source) ? action.source : sources[0],
-    category: Object.hasOwn(categories, action.category) ? action.category : 'Feature',
+    ...(existing ?? { id: state.nextTaskId, phase: 'queue', fraction: 0 }),
+    title, custom: true,
+    description: action.description?.trim() ?? existing?.description ?? '',
+    acceptance: action.acceptance?.trim() ?? existing?.acceptance ?? '',
+    priority: Object.hasOwn(priorityOrder, action.priority) ? action.priority : existing?.priority ?? 'normal',
+    model: modelSnapshot(state, action.modelId, existing?.model),
+    source: available.includes(action.source) ? action.source : existing?.source ?? available[0] ?? '',
+    category: Object.hasOwn(categories, action.category) ? action.category : existing?.category ?? 'Feature',
+  }
+  const tasks = editing ? state.tasks.map(t => t === existing ? task : t) : [...state.tasks, task]
+  return dispatchQueue({
+    ...state, tasks, nextTaskId: state.nextTaskId + (editing ? 0 : 1),
+    events: appendEvents(state.events, [event(task, action.now, editing ? 'edit' : 'queue', true)]),
+  }, action)
+}
+
+function queueOrder(a, b) {
+  if (!!a.custom !== !!b.custom) return a.custom ? -1 : 1
+  return priorityOrder[a.priority] - priorityOrder[b.priority] || a.id - b.id
+}
+
+function dispatchQueue(state, action) {
+  const demo = state.workspace?.demo ?? true
+  const queue = state.tasks.filter(t => t.phase === 'queue').sort(queueOrder)
+  const assigned = state.tasks.filter(t => t.phase !== 'queue')
+  const busy = new Set(assigned.filter(t => t.phase !== 'done').map(t => t.agent))
+  const claims = []
+  let nextTaskId = state.nextTaskId
+  const generate = () => example(makeTask(nextTaskId++), state)
+  if (!state.paused) {
+    for (const agent of crew) {
+      if (busy.has(agent.id)) continue
+      const index = queue.findIndex(t => t.id !== action.editingTask)
+      if (index < 0 && !demo) break
+      const next = index < 0 ? generate() : queue.splice(index, 1)[0]
+      claims.push({ ...next, agent: agent.id, phase: 'claim', fraction: 0 })
+    }
+  }
+  if (demo) {
+    while (queue.length < queueSize) queue.push(generate())
+  }
+  if (!claims.length && nextTaskId === state.nextTaskId && action.type !== 'create' && action.type !== 'edit') {
+    return state
   }
   return {
-    ...state, nextTaskId: id + 1, tasks: [task, ...state.tasks],
-    events: appendEvents(state.events, [event(task, action.now, 'queue', true)]),
+    ...state, nextTaskId, tasks: [...claims, ...assigned, ...queue],
+    events: appendEvents(state.events, claims.map(task => event(task, action.now))),
   }
 }
 
@@ -69,17 +130,18 @@ function advance(state, action) {
   const active = []
   const moved = []
   const events = []
-  let nextTaskId = state.nextTaskId
+  let progressed = false
   for (const task of state.tasks) {
     if (task.phase === 'queue' || task.phase === 'done') continue
     const reviewing = task.phase === 'review'
     const selected = reviewing && (action.type === 'approveAll' || task.id === action.id)
     const held = !state.auto || task.id === action.holdTask || task.agent === action.holdAgent
-    if (ticking ? reviewing && held : !selected) {
+    if (task.id === action.editingTask || (ticking ? reviewing && held : !selected)) {
       active.push(task)
       continue
     }
 
+    progressed = true
     const elapsed = task.fraction * duration(task) + 500 * state.speed
     if (ticking && elapsed < duration(task)) {
       active.push({ ...task, fraction: elapsed / duration(task) })
@@ -95,11 +157,6 @@ function advance(state, action) {
       totals[task.agent]++
       events.push(event(done, now, 'done', !ticking))
 
-      // Transfer the free worker in the same update as the shipment.
-      const next = queue.shift() ?? makeTask(nextTaskId++)
-      const claimed = { ...next, agent: task.agent, phase: 'claim' }
-      moved.push(claimed)
-      events.push(event(claimed, now))
     } else {
       const phase = flow[flow.indexOf(task.phase) + 1]
       const fraction = (elapsed - duration(task)) / duration(task, phase)
@@ -109,21 +166,26 @@ function advance(state, action) {
       events.push(event(next, now))
     }
   }
-  if (!events.length && !ticking) return state
-  while (queue.length < queueSize) queue.push(makeTask(nextTaskId++))
-  return {
-    ...state, nextTaskId, totals,
-    tasks: [...moved.reverse(), ...active, ...queue, ...shipped.slice(0, historyLimit)],
+  if (!progressed) return ticking && queue.length ? dispatchQueue(state, action) : state
+  let examples = 0
+  const history = shipped.filter(t => t.custom || ++examples <= historyLimit)
+  const advanced = {
+    ...state, totals,
+    tasks: [...moved.reverse(), ...active, ...queue, ...history],
     events: appendEvents(state.events, events),
   }
+  return active.length + moved.length < crew.length ? dispatchQueue(advanced, action) : advanced
 }
 
 export function factoryReducer(state, action) {
   switch (action.type) {
-    case 'pause': return { ...state, paused: !state.paused }
+    case 'pause': return state.paused
+      ? dispatchQueue({ ...state, paused: false }, { ...action, now: action.now ?? Date.now() })
+      : { ...state, paused: true }
     case 'speed': return [1, 2, 4].includes(action.speed) ? { ...state, speed: action.speed } : state
     case 'auto': return { ...state, auto: !state.auto }
-    case 'create': return createTask(state, action)
+    case 'create':
+    case 'edit': return saveTask(state, action)
     case 'tick': return state.paused ? state : advance(state, action)
     case 'approve':
     case 'approveAll':

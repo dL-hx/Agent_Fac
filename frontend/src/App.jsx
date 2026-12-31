@@ -1,11 +1,13 @@
-import { useState, useEffect, useReducer, useEffectEvent } from 'react'
-import { LayoutGrid, Users, Boxes, Clock3, CheckCheck, Activity } from 'lucide-react'
+import { useState, useEffect, useEffectEvent } from 'react'
+import { LayoutGrid, Users, Boxes, Clock3, CheckCheck, Activity, Settings2, Folder, ChevronsUpDown } from 'lucide-react'
 import { ThemeSwitch } from './Theme'
 import { LanguageSwitch, useT } from './i18n'
 import { SpriteLibrary } from './Sprite'
 import { Board, Details, CrewList } from './Board'
-import { crew, groupTasks, sources } from './factory'
-import { factoryReducer, initFactory } from './engine'
+import { crew, groupTasks } from './factory'
+import { useWorkspaces } from './workspaces'
+import { WorkspaceMenu } from './WorkspaceMenu'
+import { Models, starterModels } from './Models'
 import { NewTask, RunControls, TaskFlow } from './Workflow'
 import { ActivityChart, ActivityPage, ActivityTicker } from './Activity'
 
@@ -24,21 +26,33 @@ function Clock() {
 
 export function App() {
   const t = useT()
-  const [state, dispatch] = useReducer(factoryReducer, undefined, initFactory)
+  const { state, dispatch, spaces, failed } = useWorkspaces(starterModels)
   const [view, open] = useState(null)
   const tick = useEffectEvent(() => {
-    dispatch({ type: 'tick', now: Date.now(), holdTask: view?.task, holdAgent: view?.agent })
+    if (!document.hidden) dispatch({ type: 'tick', now: Date.now(), holdTask: view?.task, holdAgent: view?.agent, editingTask: view?.edit })
   })
   useEffect(() => {
     if (state.paused) return
     const timer = setInterval(() => tick(), 500)
     return () => clearInterval(timer)
   }, [state.paused])
-  const [activity, setActivity] = useState(() => window.location.hash === '#activity')
+  const [route, setRoute] = useState(() => window.location.hash.slice(1))
+  const pages = {
+    factory: t('Software factory'), activity: t('Activity log','活动记录'), models: t('Configuration','配置中心'),
+  }
+  const page = Object.hasOwn(pages, route) ? route : 'factory'
+  function navLink(name, Icon) {
+    return (
+      <a className={page === name ? 'icon-button current' : 'icon-button'} href={'#' + name}
+        aria-current={page === name ? 'page' : undefined} aria-label={pages[name]} title={pages[name]}>
+        <Icon size={19} />
+      </a>
+    )
+  }
   useEffect(() => {
     function navigate() {
       open(null)
-      setActivity(window.location.hash === '#activity')
+      setRoute(window.location.hash.slice(1))
       window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', navigate)
@@ -58,6 +72,9 @@ export function App() {
       <SpriteLibrary />
       <header className="topbar">
         <span className="brand"><img width="29" height="29" src="/bot.svg" alt="" />OpenBOT</span>
+        <button className="ws-toggle" onClick={() => open({ spaces: true })} title={t('Workspaces','工作区')}>
+          <Folder size={16} /><span>{state.workspace.name}</span><ChevronsUpDown size={14} />
+        </button>
         <div className="controls">
           <LanguageSwitch />
           <ThemeSwitch />
@@ -65,31 +82,29 @@ export function App() {
         </div>
       </header>
       <nav className="rail">
-        <a className={activity ? 'icon-button' : 'icon-button current'} href="#factory"
-          aria-current={activity ? undefined : 'page'} aria-label={t('Software factory')} title={t('Software factory')}>
-          <LayoutGrid size={19} />
-        </a>
-        <a className={activity ? 'icon-button current' : 'icon-button'} href="#activity"
-          aria-current={activity ? 'page' : undefined} aria-label={t('Activity log','活动记录')} title={t('Activity log','活动记录')}>
-          <Activity size={20} />
-        </a>
+        {navLink('factory', LayoutGrid)}
+        {navLink('activity', Activity)}
         <button className="icon-button" onClick={() => open({ crew: true })} title={t('Crew')} aria-label={t('Crew')}>
           <Users size={20} />
         </button>
+        {navLink('models', Settings2)}
       </nav>
-      <main>
+      <main key={state.workspace.id}>
         <div className="board-heading">
           <div>
-            <h1>{activity ? t('Activity log','活动记录') : t('Software factory')}</h1>
+            <h1>{pages[page]}</h1>
             <div className="metadata">
               <span><Users size={14} />{crew.length} {t('agents')}</span>
-              <span><Boxes size={14} />{sources.length} {t('sources')}</span>
+              <span className="source-count"><Boxes size={14} />{state.sources.length} {t('sources')}</span>
               <span><Clock3 size={14} />{state.paused ? t('Paused','已暂停') : t('On a schedule')}</span>
+              <span className="mock-badge">{t('Simulation', '模拟运行')}</span>
             </div>
           </div>
-          <RunControls state={state} dispatch={dispatch} open={open} />
+          {page !== 'models' && <RunControls state={state} dispatch={dispatch} open={open} />}
         </div>
-        {activity ? <ActivityPage state={state} open={open} /> : (
+        {page === 'models' && <Models state={state} dispatch={dispatch} />}
+        {page === 'activity' && <ActivityPage state={state} open={open} />}
+        {page === 'factory' && (
           <>
             <Board state={state} groups={groups} open={open} actions={approveAll}>
               <ActivityChart state={state} onClick={showActivity} />
@@ -98,6 +113,8 @@ export function App() {
           </>
         )}
       </main>
+      {failed && <p className="save-error" role="alert">{t('Browser storage unavailable. Changes are temporary.', '无法保存到浏览器，本次修改仅临时有效。')}</p>}
+      {view?.spaces && <WorkspaceMenu state={state} spaces={spaces} dispatch={dispatch} close={close} />}
       {view?.create && <NewTask state={state} dispatch={dispatch} open={open} close={close} />}
       {view?.crew && <CrewList state={state} open={open} close={close} />}
       {(view?.agent != null || view?.task != null) && (

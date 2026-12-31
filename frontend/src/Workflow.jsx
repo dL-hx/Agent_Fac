@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Check, Pause, Play, Undo2, ChevronsRight, Plus, CircleCheck, Circle } from 'lucide-react'
 import { Drawer } from './Board'
-import { phases, categories, sources } from './factory'
+import { phases, categories } from './factory'
 import { useT } from './i18n'
 import './workflow.css'
 
@@ -16,7 +16,7 @@ export function RunControls({ state, dispatch, open }) {
         {t('Auto-approve', '自动审核')}
       </label>
       <div className="speed-group">
-        <button className="icon-button" title={pauseLabel} aria-label={pauseLabel} onClick={() => dispatch({ type: 'pause' })}>
+        <button className="icon-button" title={pauseLabel} aria-label={pauseLabel} onClick={() => dispatch({ type: 'pause', now: Date.now() })}>
           {state.paused ? <Play size={15} fill="currentColor" /> : <Pause size={15} fill="currentColor" />}
         </button>
         <label className="speed" title={speedLabel}>
@@ -51,7 +51,7 @@ export function NewTask({ state, dispatch, open, close }) {
             placeholder={t('Add a dark mode toggle', '为工作区添加深色模式开关')} />
         </label>
         <label>{t('Source', '任务来源')}
-          <select name="source">{sources.map(source => <option key={source}>{source}</option>)}</select>
+          <select name="source">{state.sources.map(source => <option key={source}>{source}</option>)}</select>
         </label>
         <label>{t('Type', '任务类型')}
           <select name="category">{Object.keys(categories).map(type => <option value={type} key={type}>{t(type)}</option>)}</select>

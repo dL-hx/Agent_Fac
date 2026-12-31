@@ -6,6 +6,7 @@ import { Sprite } from './Sprite'
 import './activity.css'
 
 const actions = {
+  edit: ['Edited task', '编辑任务', 'blue'],
   queue: ['Created', '新建任务', 'idle'],
   claim: ['Claimed', '领取任务', 'blue'],
   code: ['Started coding', '编写代码', 'purple'],
