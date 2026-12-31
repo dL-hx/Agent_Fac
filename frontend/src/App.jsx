@@ -1,5 +1,5 @@
 import { useState, useEffect, useReducer } from 'react'
-import { LayoutGrid, Users, Boxes, Clock3, CheckCheck } from 'lucide-react'
+import { LayoutGrid, Users, Boxes, Clock3, CheckCheck, Activity } from 'lucide-react'
 import { ThemeSwitch } from './Theme'
 import { LanguageSwitch, useT } from './i18n'
 import { SpriteLibrary } from './Sprite'
@@ -7,6 +7,11 @@ import { Board, Details } from './Board'
 import { crew, groupTasks, sources } from './factory'
 import { factoryReducer, initFactory } from './engine'
 import { NewTask, RunControls, TaskFlow } from './Workflow'
+import { ActivityChart, ActivityPage, ActivityTicker } from './Activity'
+
+function showActivity() {
+  window.location.hash = 'activity'
+}
 
 function Clock() {
   const [time, setTime] = useState(() => new Date())
@@ -26,6 +31,16 @@ export function App() {
     return () => clearInterval(timer)
   }, [state.paused])
   const [view, open] = useState(null)
+  const [activity, setActivity] = useState(() => window.location.hash === '#activity')
+  useEffect(() => {
+    function navigate() {
+      open(null)
+      setActivity(window.location.hash === '#activity')
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [])
   const groups = groupTasks(state.tasks)
   const close = () => open(null)
   const approveLabel = t('Approve all', '全部批准') + ' (' + groups.Ready.length + ')'
@@ -47,14 +62,19 @@ export function App() {
         </div>
       </header>
       <nav className="rail">
-        <button className="icon-button current" onClick={close} aria-current="page" aria-label={t('Software factory')}>
+        <a className={activity ? 'icon-button' : 'icon-button current'} href="#factory"
+          aria-current={activity ? undefined : 'page'} aria-label={t('Software factory')} title={t('Software factory')}>
           <LayoutGrid size={19} />
-        </button>
+        </a>
+        <a className={activity ? 'icon-button current' : 'icon-button'} href="#activity"
+          aria-current={activity ? 'page' : undefined} aria-label={t('Activity log','活动记录')} title={t('Activity log','活动记录')}>
+          <Activity size={20} />
+        </a>
       </nav>
       <main>
         <div className="board-heading">
           <div>
-            <h1>{t('Software factory')}</h1>
+            <h1>{activity ? t('Activity log','活动记录') : t('Software factory')}</h1>
             <div className="metadata">
               <span><Users size={14} />{crew.length} {t('agents')}</span>
               <span><Boxes size={14} />{sources.length} {t('sources')}</span>
@@ -63,7 +83,14 @@ export function App() {
           </div>
           <RunControls state={state} dispatch={dispatch} open={open} />
         </div>
-        <Board state={state} groups={groups} open={open} actions={approveAll} />
+        {activity ? <ActivityPage state={state} open={open} /> : (
+          <>
+            <Board state={state} groups={groups} open={open} actions={approveAll}>
+              <ActivityChart state={state} onClick={showActivity} />
+            </Board>
+            <ActivityTicker state={state} onClick={showActivity} />
+          </>
+        )}
       </main>
       {view?.create ? <NewTask state={state} dispatch={dispatch} open={open} close={close} />
         : view && <Details state={state} view={view} open={open} close={close}

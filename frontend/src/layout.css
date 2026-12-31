@@ -8,7 +8,7 @@
   grid-template-rows: var(--bar) minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
-  min-height: 650px;
+  min-height: 690px;
 }
 .topbar, .brand, .controls, .rail, .board-heading { display: flex; align-items: center; }
 .topbar {
@@ -33,7 +33,7 @@ main {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 0 var(--gutter) var(--gutter);
+  padding: 0 var(--gutter) 5px;
 }
 .board-heading { min-height: clamp(76px, 9.5vh, 100px); justify-content: space-between; gap: 10px; }
 .workspace {
@@ -45,13 +45,19 @@ main {
   grid-template-rows: minmax(0, 1fr);
 }
 .panel { min-width: 0; min-height: 0; background: var(--panel); border-radius: 8px; padding: 14px; }
+@media (min-width: 1001px) and (max-height: 745px) {
+  .board-heading { min-height: 68px; }
+  .factory { --gap: 8px; }
+  .factory .crew { padding-block: 8px; }
+  .factory .orbit { width: min(80cqw, 52cqh, 44px); }
+}
 @media (max-width: 1130px) {
   .factory { --rail: 48px; }
   .workspace { grid-template-columns: 245px repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 1000px) {
   .factory { height: auto; min-height: 100dvh; }
-  .workspace { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; }
+  .workspace { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; flex: auto; }
   .workspace > :first-child { grid-column: 1 / -1; }
 }
 @media (max-width: 640px) {
