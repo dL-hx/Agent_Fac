@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { LayoutGrid, Users, Boxes, Clock3 } from 'lucide-react'
 import { ThemeSwitch } from './Theme'
+import { LanguageSwitch, useT } from './i18n'
 import { SpriteLibrary } from './Sprite'
 import { Board, Details } from './Board'
 import { createFactory, crew, groupTasks, sources } from './factory'
@@ -15,6 +16,7 @@ function Clock() {
 }
 
 export function App() {
+  const t = useT()
   const [state] = useState(createFactory)
   const [view, open] = useState(null)
   const groups = groupTasks(state.tasks)
@@ -25,23 +27,24 @@ export function App() {
       <header className="topbar">
         <span className="brand"><img width="29" height="29" src="/bot.svg" alt="" />OpenBOT</span>
         <div className="controls">
+          <LanguageSwitch />
           <ThemeSwitch />
           <Clock />
         </div>
       </header>
       <nav className="rail">
-        <button className="icon-button current" onClick={close} aria-current="page" aria-label="Software factory">
+        <button className="icon-button current" onClick={close} aria-current="page" aria-label={t('Software factory')}>
           <LayoutGrid size={19} />
         </button>
       </nav>
       <main>
         <div className="board-heading">
           <div>
-            <h1>Software factory</h1>
+            <h1>{t('Software factory')}</h1>
             <div className="metadata">
-              <span><Users size={14} />{crew.length} agents</span>
-              <span><Boxes size={14} />{sources.length} sources</span>
-              <span><Clock3 size={14} />On a schedule</span>
+              <span><Users size={14} />{crew.length} {t('agents')}</span>
+              <span><Boxes size={14} />{sources.length} {t('sources')}</span>
+              <span><Clock3 size={14} />{t('On a schedule')}</span>
             </div>
           </div>
         </div>

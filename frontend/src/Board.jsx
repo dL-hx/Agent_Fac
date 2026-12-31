@@ -2,13 +2,15 @@ import { memo, useEffect, useRef } from 'react'
 import { Check, CircleCheck, CircleDashed, ArrowRight, X } from 'lucide-react'
 import { crew, phases, progress, timeOf, lanes, categories } from './factory'
 import { Sprite } from './Sprite'
+import { useT } from './i18n'
 import './board.css'
 
 export function Category({ task }) {
+  const t = useT()
   return (
     <span className="category">
       <i className="dot" style={{ background: `var(--${categories[task.category]})` }} />
-      {task.category}
+      {t(task.category)}
     </span>
   )
 }
@@ -23,36 +25,38 @@ export function ProgressBar({ task }) {
 }
 
 const TaskCard = memo(function TaskCard({ task, open }) {
+  const t = useT()
   const { phase, id, title, agent } = task
   const active = phase !== 'queue' && phase !== 'review' && phase !== 'done'
   return (
     <button type="button" className="task surface" data-phase={phase} data-task={id}
       onClick={() => open({ task: id })}>
       <span className="card-meta"><span className="number">#{id}</span><Category task={task} /></span>
-      <strong className="task-title">{title}</strong>
+      <strong className="task-title">{t(title)}</strong>
       {active ? (
         <span className="in-progress">
-          <span className="status"><span>{phases[phase].label}</span> <span>{progress(task)}%</span></span>
+          <span className="status"><span>{t(phases[phase].label)}</span> <span>{progress(task)}%</span></span>
           <ProgressBar task={task} />
           <Sprite id={agent} />
         </span>
       ) : phase === 'review' ? (
         <span className="status review">
-          <Check size={14} strokeWidth={2.5} />Tests pass
+          <Check size={14} strokeWidth={2.5} />{t('Tests pass')}
           <span className="diff">+{12 + (id * 43) % 171} <span>−{2 + (id * 7) % 37}</span></span>
         </span>
       ) : phase === 'done' ? (
-        <span className="status"><CircleCheck size={14} />Shipped {timeOf(task.finished)}</span>
+        <span className="status"><CircleCheck size={14} />{t('Shipped')} {timeOf(task.finished)}</span>
       ) : (
-        <span className="status"><CircleDashed size={13} />Next in line</span>
+        <span className="status"><CircleDashed size={13} />{t('Next in line')}</span>
       )}
     </button>
   )
 })
 
 function Workstation({ agent, task, total, open }) {
+  const t = useT()
   const { id, name, color } = agent
-  const info = `${name} · #${task.id} ${task.title} · ${phases[task.phase].label} ${progress(task)}% · ${total} shipped`
+  const info = `${name} · #${task.id} ${t(task.title)} · ${t(phases[task.phase].label)} ${progress(task)}% · ${total} ${t('shipped','项已交付')}`
   return (
     <button className="worker" onClick={() => open({ agent: id })} aria-label={info} title={info}>
       <span className="orbit" style={{ '--ink': color }}>
@@ -69,6 +73,7 @@ function Workstation({ agent, task, total, open }) {
 }
 
 function Overview({ groups, state, open, children }) {
+  const t = useT()
   const current = new Map(state.tasks.filter(t => t.phase !== 'done').map(t => [t.agent, t]))
   return (
     <aside className="overview">
@@ -78,11 +83,11 @@ function Overview({ groups, state, open, children }) {
           ['Working', groups.Working.length],
           ['To approve', groups.Ready.length],
         ].map(([label, count]) => (
-          <div key={label} className="panel stat"><span>{label}</span><strong>{count}</strong></div>
+          <div key={label} className="panel stat"><span>{t(label)}</span><strong>{count}</strong></div>
         ))}
       </div>
       <section className="panel crew">
-        <div className="crew-title"><h2>Crew</h2><span><i className="dot" />{crew.length} online</span></div>
+        <div className="crew-title"><h2>{t('Crew')}</h2><span><i className="dot" />{crew.length} {t('online')}</span></div>
         <div className="people">
           {crew.map(agent => (
             <Workstation key={agent.id} agent={agent} task={current.get(agent.id)}
@@ -96,13 +101,14 @@ function Overview({ groups, state, open, children }) {
 }
 
 export function Board({ groups, state, open, children, actions }) {
+  const t = useT()
   return (
     <div className="workspace">
       <Overview groups={groups} state={state} open={open}>{children}</Overview>
       {lanes.map(lane => (
-        <section key={lane} className="panel lane" data-lane={lane} aria-label={lane}>
+        <section key={lane} className="panel lane" data-lane={lane} aria-label={t(lane)}>
           <div className="lane-title">
-            <h2><i className="dot" />{lane}
+            <h2><i className="dot" />{t(lane)}
               <span>{lane === 'Shipped' ? state.totals.reduce((a, b) => a + b, 0) : groups[lane].length}</span>
             </h2>
             {lane === 'Ready' && actions}
@@ -117,6 +123,7 @@ export function Board({ groups, state, open, children, actions }) {
 }
 
 export function Drawer({ title, close, children }) {
+  const t = useT()
   const ref = useRef(null)
   useEffect(() => {
     const dialog = ref.current
@@ -129,7 +136,7 @@ export function Drawer({ title, close, children }) {
       <div className="drawer-body">
         <div className="drawer-title">
           <h2>{title}</h2>
-          <button className="icon-button" onClick={close} aria-label="Close"><X size={19} /></button>
+          <button className="icon-button" onClick={close} aria-label={t('Close')}><X size={19} /></button>
         </div>
         {children}
       </div>
@@ -138,31 +145,32 @@ export function Drawer({ title, close, children }) {
 }
 
 export function Details({ view, state, open, close, actions }) {
+  const t = useT()
   const task = state.tasks.find(t => view.task ? t.id === view.task : t.agent === view.agent && t.phase !== 'done')
   const agent = crew[task.agent]
   return (
-    <Drawer title={view.task ? 'Task details' : 'Agent details'} close={close}>
+    <Drawer title={t(view.task ? 'Task details' : 'Agent details')} close={close}>
       {agent && (
         <div className="profile">
           <Sprite id={agent.id} />
-          <div><h1>{agent.name}</h1><span>{state.totals[agent.id]} shipped</span></div>
+          <div><h1>{agent.name}</h1><span>{state.totals[agent.id]} {t('shipped','项已交付')}</span></div>
         </div>
       )}
       <div className="detail-card">
         <div className="card-meta"><span>#{task.id}</span><Category task={task} /></div>
-        <h1>{task.title}</h1>
+        <h1>{t(task.title)}</h1>
         <p>{task.source}</p>
-        <div className="detail-status">{phases[task.phase].label} <strong>{progress(task)}%</strong></div>
+        <div className="detail-status">{t(phases[task.phase].label)} <strong>{progress(task)}%</strong></div>
         {agent && <ProgressBar task={task} />}
         {task.phase === 'done' && <p>{timeOf(task.finished, true)}</p>}
       </div>
       {actions?.(task)}
       {view.agent != null && (
         <>
-          <h2>Recently shipped</h2>
-          {state.tasks.filter(t => t.agent === view.agent && t.phase === 'done').slice(0, 8).map(t => (
-            <button key={t.id} className="row" onClick={() => open({ task: t.id })}>
-              <span>#{t.id}</span>{t.title}<ArrowRight size={16} />
+          <h2>{t('Recently shipped')}</h2>
+          {state.tasks.filter(item => item.agent === view.agent && item.phase === 'done').slice(0, 8).map(item => (
+            <button key={item.id} className="row" onClick={() => open({ task: item.id })}>
+              <span>#{item.id}</span>{t(item.title)}<ArrowRight size={16} />
             </button>
           ))}
         </>
