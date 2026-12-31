@@ -1,33 +1,64 @@
-import { CircleDot, Clock3, Command, Gauge, GitPullRequest, Plus, ShieldCheck, Terminal, Bot } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Activity, CheckCircle2, Clock3, Command, Filter, GitPullRequest, LayoutGrid, List, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react'
 import { Metric } from './Metric'
-import { TaskLane } from './TaskLane'
-import { ComputerCard } from './ComputerCard'
+import { TaskDetailDrawer } from './TaskDetailDrawer'
+import { TaskLane, normaliseTask } from './TaskLane'
 
-const cn = {
-  stopped: '\u5de5\u5382\u5df2\u505c\u6b62',
-  factory: '\u8f6f\u4ef6\u5de5\u5382',
-  submit: '\u63d0\u4ea4\u4efb\u52a1',
-  shipped: '\u5df2\u53d1\u8d27',
-  working: '\u6267\u884c\u4e2d',
-  approve: '\u5f85\u5ba1\u6279',
-  moved: '\u5361\u7247\u79fb\u52a8',
-  source: '\u6765\u81ea\u670d\u52a1',
-  noWorker: '\u65e0 worker \u8fdb\u7a0b',
-  needYou: '\u9700\u8981\u4f60',
-  waiting: '\u7b49\u5f85\u6267\u884c\u5668',
-  serviceState: '\u670d\u52a1\u7aef\u72b6\u6001 \u00b7 \u624b\u52a8\u63a8\u8fdb\u4efb\u52a1',
-  add: '\u6dfb\u52a0\u4efb\u52a1',
-  crew: '\u7b49\u5f85 worker \u63a5\u7ba1\u4efb\u52a1',
-  computers: '\u8ba1\u7b97\u673a',
-  noConnection: '\u6ca1\u6709 worker \u8fde\u63a5',
-  shippedCount: '\u5df2\u53d1\u8d27',
-  waitingExecution: '\u7b49\u5f85\u670d\u52a1\u7aef\u6267\u884c',
+const laneOrder = ['Todo', 'Working', 'Ready', 'Shipped']
+
+export function FactoryMap({ state, searchQuery, openCommand, onAdvanceTask, onWorkspaceTask, onReview, onRefresh, tr }) {
+  const [view, setView] = useState('board')
+  const [laneFilter, setLaneFilter] = useState('all')
+  const [sort, setSort] = useState('default')
+  const [selectedTask, setSelectedTask] = useState(null)
+
+  const lanes = useMemo(() => {
+    const source = Array.isArray(state.lanes) ? state.lanes : []
+    return laneOrder.map(name => source.find(lane => lane.name === name) || { name, cards: [] })
+  }, [state.lanes])
+  const tasks = useMemo(() => lanes.flatMap((lane, laneIndex) => (lane.cards || []).map((card, index) => normaliseTask(lane, card, index, laneIndex))), [lanes])
+  const query = String(searchQuery || '').trim().toLowerCase()
+  const filteredTasks = useMemo(() => {
+    const matching = tasks.filter(task => {
+      const matchesText = !query || `${task.title} ${task.role} ${task.taskKey}`.toLowerCase().includes(query)
+      const matchesLane = laneFilter === 'all' || task.lane === laneFilter
+      return matchesText && matchesLane
+    })
+    if (sort === 'risk') return [...matching].sort((a, b) => ({ high: 0, medium: 1, low: 2 }[a.risk] ?? 3) - ({ high: 0, medium: 1, low: 2 }[b.risk] ?? 3))
+    if (sort === 'progress') return [...matching].sort((a, b) => b.progress - a.progress)
+    return matching
+  }, [tasks, query, laneFilter, sort])
+  const taskByLane = useMemo(() => Object.fromEntries(laneOrder.map(name => [name, filteredTasks.filter(task => task.lane === name)])), [filteredTasks])
+  const total = tasks.length
+  const completed = tasks.filter(task => task.lane === 'Shipped').length
+  const completion = total ? Math.round((completed / total) * 100) : 0
+
+  return <>
+    <section className="hero-row factory-hero"><div><div className="eyebrow"><span className={`status-dot ${state.worker_enabled ? 'running' : 'stopped'}`} />{state.worker_enabled ? tr('WORKER 已启用', 'WORKER ENABLED') : tr('手动模式', 'MANUAL MODE')}<span className="eyebrow-divider" />{tr('实时看板', 'LIVE BOARD')}</div><h1>OpenBOT<span className="slash"> / </span><span>{tr('软件工厂', 'software factory')}</span></h1><p className="subtitle">{state.subtitle || tr('从需求到发货的可验证执行闭环', 'A verifiable loop from request to release')}</p></div><div className="hero-actions"><button className="outline-button" onClick={onRefresh}><RefreshCw size={14} />{tr('刷新', 'Refresh')}</button><button className="primary-button" onClick={openCommand}><Command size={15} />{tr('提交任务', 'Submit work')}</button></div></section>
+
+    <section className="metric-strip factory-metrics">
+      <Metric label={tr('已发货', 'Shipped')} value={state.merged ?? completed} trend={tr('已合并交付', 'released')} icon={<GitPullRequest size={16} />} />
+      <Metric label={tr('执行中', 'Working')} value={state.working ?? 0} trend={state.worker_enabled ? tr('worker 活跃', 'worker active') : tr('手动运行', 'manual mode')} icon={<Activity size={16} />} />
+      <Metric label={tr('待审批', 'To approve')} value={state.waiting ?? taskByLane.Ready?.length ?? 0} trend={tr('需要你的决定', 'needs your decision')} icon={<ShieldCheck size={16} />} />
+      <Metric label={tr('卡片移动', 'Cards moved')} value={state.cards_moved ?? 0} trend={tr('服务端已记录', 'tracked by service')} icon={<CheckCircle2 size={16} />} />
+    </section>
+
+    <section className="factory-map-panel factory-board-panel">
+      <div className="panel-head factory-panel-head"><div><div className="panel-kicker"><span className="live-dot" />{tr('工作流控制台', 'WORKFLOW CONSOLE')}</div><h2>{tr('软件工厂看板', 'Software factory board')}</h2><p>{tr('把规划、执行、验证和审批放在同一条可追踪流水线上。', 'Plan, execute, verify, and approve from one traceable workflow.')}</p></div><div className="panel-head-actions"><span className="run-state"><span className={`status-dot ${state.worker_enabled ? 'running' : 'stopped'}`} />{state.worker_enabled ? tr('Worker 在线', 'Worker online') : tr('手动模式', 'Manual mode')}</span><button className="outline-button" onClick={openCommand}><Plus size={14} />{tr('新建任务', 'New task')}</button></div></div>
+      <div className="factory-toolbar-inner">
+        <div className="factory-view-toggle" role="tablist" aria-label={tr('看板视图', 'Board view')}><button role="tab" aria-selected={view === 'board'} className={view === 'board' ? 'active' : ''} onClick={() => setView('board')}><LayoutGrid size={13} />{tr('看板', 'Board')}</button><button role="tab" aria-selected={view === 'list'} className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}><List size={13} />{tr('列表', 'List')}</button></div>
+        <div className="factory-filters"><label className="factory-filter"><Filter size={13} /><select value={laneFilter} onChange={event => setLaneFilter(event.target.value)} aria-label={tr('按状态筛选', 'Filter by status')}><option value="all">{tr('全部状态', 'All statuses')}</option>{laneOrder.map(name => <option key={name} value={name}>{name}</option>)}</select></label><label className="factory-filter"><SlidersHorizontal size={13} /><select value={sort} onChange={event => setSort(event.target.value)} aria-label={tr('排序任务', 'Sort tasks')}><option value="default">{tr('默认排序', 'Default sort')}</option><option value="risk">{tr('风险优先', 'Risk first')}</option><option value="progress">{tr('进度优先', 'Progress first')}</option></select></label><span className="factory-result-count">{filteredTasks.length}/{total} {tr('项任务', 'tasks')}</span></div>
+      </div>
+      <div className="map-canvas factory-canvas">
+        <aside className="factory-brief"><div className="brief-heading"><span className="brief-icon"><Users size={15} /></span><div><strong>{tr('团队脉搏', 'Team pulse')}</strong><small>{tr('当前工作区', 'Current workspace')}</small></div></div><div className="brief-stat"><span>{tr('完成率', 'Completion')}</span><strong>{completion}%</strong></div><div className="brief-progress"><span style={{ width: `${completion}%` }} /></div><div className="brief-stat"><span>{tr('待审批队列', 'Approval queue')}</span><strong>{state.waiting ?? 0}</strong></div><div className="brief-stat"><span>{tr('运行 Worker', 'Running workers')}</span><strong>{state.working ?? 0}</strong></div><div className="brief-divider" /><p>{tr('每个任务都需要执行记录、验证证据和明确审批。', 'Every task needs execution records, proof, and an explicit approval.')}</p><button className="brief-link" onClick={() => setLaneFilter('Ready')}>{tr('查看待审批', 'Review approvals')}<span>→</span></button></aside>
+        {view === 'board' ? <div className="lanes factory-lanes">{lanes.map(lane => <TaskLane key={lane.name} lane={lane} tasks={taskByLane[lane.name]} onAdvance={onAdvanceTask} onWorkspace={onWorkspaceTask} onReview={onReview} onSelect={setSelectedTask} tr={tr} />)}</div> : <TaskList tasks={filteredTasks} onSelect={setSelectedTask} tr={tr} />}
+      </div>
+      <div className="map-footer factory-footer"><div className="map-meta"><span><CheckCircle2 size={12} /> {state.merged ?? completed} {tr('已发货', 'shipped')}</span><span><Clock3 size={12} /> {state.waiting ?? 0} {tr('项等待审批', 'awaiting approval')}</span><span><Users size={12} /> {total} {tr('项任务', 'tasks')}</span></div><span className="footer-sync"><span className="live-dot" />{tr('每 15 秒自动同步', 'Auto-sync every 15s')}</span></div>
+    </section>
+    <TaskDetailDrawer task={selectedTask} onClose={() => setSelectedTask(null)} onAdvance={onAdvanceTask} onWorkspace={onWorkspaceTask} onReview={onReview} tr={tr} />
+  </>
 }
 
-export function FactoryMap({ state, searchQuery, openCommand, onAdvanceTask, onWorkspaceTask, onReview, tr }) {
-  return <>
-    <section className="hero-row"><div><div className="eyebrow"><span className={`status-dot ${state.worker_enabled ? 'running' : 'stopped'}`} />{state.worker_enabled ? tr('WORKER 已启用', 'WORKER ENABLED') : tr('手动模式', 'MANUAL MODE')}</div><h1>OpenBOT<span className="slash"> / </span><span>{tr(cn.factory, 'software factory')}</span></h1><p className="subtitle">{state.subtitle}</p></div><div className="hero-actions"><button className="primary-button" onClick={openCommand}><Command size={15} />{tr(cn.submit, 'Submit work')}</button></div></section>
-    <section className="metric-strip"><Metric label={tr(cn.shipped, 'Shipped')} value={state.merged} trend={tr(cn.source, 'from service')} icon={<GitPullRequest size={16} />} /><Metric label={tr(cn.working, 'Working')} value={state.working} trend={state.worker_enabled ? tr('worker active', 'worker active') : tr(cn.noWorker, 'manual mode')} icon={<Bot size={16} />} /><Metric label={tr(cn.approve, 'To approve')} value={state.waiting} trend={tr(cn.needYou, 'need you')} icon={<ShieldCheck size={16} />} /><Metric label={tr(cn.moved, 'Cards moved')} value={state.cards_moved ?? 0} trend={tr(cn.waiting, 'tracked by service')} icon={<Gauge size={16} />} /></section>
-    <section className="factory-map-panel"><div className="panel-head"><div><h2>Software factory</h2><p>{tr(cn.serviceState, 'Server state · manually advance tasks')}</p></div><div className="panel-head-actions"><span className="run-state"><span className={`status-dot ${state.worker_enabled ? 'running' : 'stopped'}`} />{state.worker_enabled ? tr('worker enabled', 'worker enabled') : tr('manual', 'manual')}</span><button className="outline-button" onClick={openCommand}><Plus size={14} />{tr(cn.add, 'Add task')}</button></div></div><div className="map-canvas"><div className="lanes">{state.lanes.map((lane, laneIndex) => <TaskLane key={lane.name} lane={lane} laneIndex={laneIndex} searchQuery={searchQuery} onAdvance={onAdvanceTask} onWorkspace={onWorkspaceTask} onReview={onReview} tr={tr} />)}</div></div><div className="map-footer"><div className="map-meta"><span><CircleDot size={12} /> {state.merged} {tr(cn.shippedCount, 'shipped')}</span><span><Clock3 size={12} /> {state.waiting} {tr('项等待审批', 'awaiting approval')}</span></div></div></section>
-  </>
+function TaskList({ tasks, onSelect, tr }) {
+  return <div className="task-list-view"><div className="task-list-head"><span>{tr('任务', 'Task')}</span><span>{tr('负责人', 'Owner')}</span><span>{tr('状态', 'Status')}</span><span>{tr('风险', 'Risk')}</span><span>{tr('进度', 'Progress')}</span></div>{tasks.length ? tasks.map(task => <button className="task-list-row" key={task.taskKey} onClick={() => onSelect(task)}><span className="task-list-title"><span className="task-spark" />{task.title}<small>#{task.taskKey}</small></span><span className="task-list-owner"><span className="agent-avatar mini" style={{ background: task.agentColor }}>{task.role.slice(0, 1)}</span>{task.role}</span><span className="task-list-status">{task.laneLabel}</span><span className={`risk-badge risk-${task.risk}`}>{task.risk}</span><span className="task-list-progress"><i><b style={{ width: `${task.progress}%` }} /></i>{task.progress}%</span></button>) : <div className="lane-empty">{tr('没有符合条件的任务', 'No matching tasks')}</div>}</div>
 }
