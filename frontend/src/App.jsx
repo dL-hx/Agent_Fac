@@ -1,10 +1,12 @@
-import { useState, useEffect } from 'react'
-import { LayoutGrid, Users, Boxes, Clock3 } from 'lucide-react'
+import { useState, useEffect, useReducer } from 'react'
+import { LayoutGrid, Users, Boxes, Clock3, CheckCheck } from 'lucide-react'
 import { ThemeSwitch } from './Theme'
 import { LanguageSwitch, useT } from './i18n'
 import { SpriteLibrary } from './Sprite'
 import { Board, Details } from './Board'
-import { createFactory, crew, groupTasks, sources } from './factory'
+import { crew, groupTasks, sources } from './factory'
+import { factoryReducer, initFactory } from './engine'
+import { NewTask, RunControls, TaskFlow } from './Workflow'
 
 function Clock() {
   const [time, setTime] = useState(() => new Date())
@@ -17,12 +19,24 @@ function Clock() {
 
 export function App() {
   const t = useT()
-  const [state] = useState(createFactory)
+  const [state, dispatch] = useReducer(factoryReducer, undefined, initFactory)
+  useEffect(() => {
+    if (state.paused) return
+    const timer = setInterval(() => dispatch({ type: 'tick', now: Date.now() }), 500)
+    return () => clearInterval(timer)
+  }, [state.paused])
   const [view, open] = useState(null)
   const groups = groupTasks(state.tasks)
   const close = () => open(null)
+  const approveLabel = t('Approve all', '全部批准') + ' (' + groups.Ready.length + ')'
+  const approveAll = groups.Ready.length > 0 && (
+    <button className="approve" title={approveLabel} aria-label={approveLabel}
+      onClick={() => dispatch({ type: 'approveAll', now: Date.now() })}>
+      <CheckCheck size={15} /><span>{t('Approve', '批准')}</span>{groups.Ready.length}
+    </button>
+  )
   return (
-    <div className="factory">
+    <div className="factory" data-paused={state.paused}>
       <SpriteLibrary />
       <header className="topbar">
         <span className="brand"><img width="29" height="29" src="/bot.svg" alt="" />OpenBOT</span>
@@ -44,13 +58,16 @@ export function App() {
             <div className="metadata">
               <span><Users size={14} />{crew.length} {t('agents')}</span>
               <span><Boxes size={14} />{sources.length} {t('sources')}</span>
-              <span><Clock3 size={14} />{t('On a schedule')}</span>
+              <span><Clock3 size={14} />{state.paused ? t('Paused','已暂停') : t('On a schedule')}</span>
             </div>
           </div>
+          <RunControls state={state} dispatch={dispatch} open={open} />
         </div>
-        <Board state={state} groups={groups} open={open} />
+        <Board state={state} groups={groups} open={open} actions={approveAll} />
       </main>
-      {view && <Details state={state} view={view} open={open} close={close} />}
+      {view?.create ? <NewTask state={state} dispatch={dispatch} open={open} close={close} />
+        : view && <Details state={state} view={view} open={open} close={close}
+            actions={task => <TaskFlow task={task} dispatch={dispatch} close={close} />} />}
     </div>
   )
 }

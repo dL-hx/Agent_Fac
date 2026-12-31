@@ -92,6 +92,10 @@
 .number { font-family: var(--mono); }
 .category .dot { height: 6px; width: 6px; }
 .task-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   font-size: 15px;
   line-height: 1.25;
   font-weight: 600;
@@ -145,6 +149,7 @@
 .detail-card h1 { margin: 10px 0 4px; font-size: 20px; }
 .detail-status { margin-top: 24px; }
 .row {
+  overflow-wrap: anywhere;
   width: 100%;
   padding: 13px 0;
   text-align: left;
@@ -152,6 +157,7 @@
   border-bottom: 1px solid var(--edge);
 }
 .row svg:last-child { margin-left: auto; }
+.row > span { flex-shrink: 0; }
 .row:hover { color: var(--accent); }
 @media (max-width: 1200px) {
   .stat { font-size: 11px; }

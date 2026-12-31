@@ -109,11 +109,16 @@ export function Board({ groups, state, open, children, actions }) {
         <section key={lane} className="panel lane" data-lane={lane} aria-label={t(lane)}>
           <div className="lane-title">
             <h2><i className="dot" />{t(lane)}
-              <span>{lane === 'Shipped' ? state.totals.reduce((a, b) => a + b, 0) : groups[lane].length}</span>
+              {!(lane === 'Ready' && actions) && (
+                <span>{lane === 'Shipped' ? state.totals.reduce((a, b) => a + b, 0) : groups[lane].length}</span>
+              )}
             </h2>
             {lane === 'Ready' && actions}
           </div>
           <div className="cards">
+            {groups[lane].length === 0 && (
+              <div className="empty-lane">{lane === 'Ready' ? t('No pending reviews','暂无待审核任务') : t('No active tasks','暂无进行中的任务')}</div>
+            )}
             {groups[lane].map(task => <TaskCard key={task.id} task={task} open={open} />)}
           </div>
         </section>
@@ -147,6 +152,11 @@ export function Drawer({ title, close, children }) {
 export function Details({ view, state, open, close, actions }) {
   const t = useT()
   const task = state.tasks.find(t => view.task ? t.id === view.task : t.agent === view.agent && t.phase !== 'done')
+  if (!task) return (
+    <Drawer title={t('Task details')} close={close}>
+      #{view.task} · {t('Archived', '已归档')}
+    </Drawer>
+  )
   const agent = crew[task.agent]
   return (
     <Drawer title={t(view.task ? 'Task details' : 'Agent details')} close={close}>
