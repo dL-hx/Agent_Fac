@@ -10,13 +10,14 @@ import { ProofsPage } from './pages/ProofsPage'
 import { RepositoriesPage } from './pages/RepositoriesPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { OneBotPage } from './pages/OneBotPage'
+import { TaskCenterPage } from './pages/TaskCenterPage'
 import { apiFetch } from './lib/api'
 import './task-execution.css'
 import './factory-workspace.css'
 import './auto-execute.css'
 
 const emptyState = { working: 0, waiting: 0, approved: 0, merged: 0, cards_moved: 0, worker_enabled: false, subtitle: 'Software factory · loading service state', lanes: [] }
-const routes = ['factory', 'onebot', 'activity', 'proofs', 'repositories', 'crew', 'settings']
+const routes = ['factory', 'tasks', 'onebot', 'activity', 'proofs', 'repositories', 'crew', 'settings']
 
 function routeFromPath() {
   const value = window.location.pathname.split('/')[1]
@@ -24,7 +25,7 @@ function routeFromPath() {
 }
 
 function routeLabel(route, tr) {
-  const labels = { factory: ['软件工厂', 'Software factory'], onebot: ['OneBot 面板', 'OneBot panel'], activity: ['活动流', 'Activity'], proofs: ['验证证据', 'Proofs'], repositories: ['代码仓库', 'Repositories'], crew: ['AI 员工', 'Crew'], settings: ['设置', 'Settings'] }
+  const labels = { factory: ['软件工厂', 'Software factory'], tasks: ['任务中心', 'Task center'], onebot: ['OneBot 面板', 'OneBot panel'], activity: ['活动流', 'Activity'], proofs: ['验证证据', 'Proofs'], repositories: ['代码仓库', 'Repositories'], crew: ['AI 员工', 'Crew'], settings: ['设置', 'Settings'] }
   return tr(...labels[route])
 }
 
@@ -116,7 +117,14 @@ export default function App() {
       await refresh()
     } catch (error) { showResult(error.message) }
   }
-  const content = route === 'onebot' ? <OneBotPage tr={tr} /> : route === 'activity' ? <ActivityPage tr={tr} /> : route === 'proofs' ? <ProofsPage tr={tr} /> : route === 'repositories' ? <RepositoriesPage tr={tr} /> : route === 'crew' ? <CrewPage tr={tr} workerStatus={workerStatus} /> : route === 'settings' ? <SettingsPage tr={tr} workerStatus={workerStatus} /> : <FactoryMap state={state} searchQuery={searchQuery} openCommand={() => setShowCommand(true)} onAdvanceTask={advanceTask} onWorkspaceTask={workspaceTask} onReview={reviewTask} onRefresh={refresh} tr={tr} />
+  async function publishGithub(taskKey) {
+    try {
+      const result = await apiFetch(`/api/tasks/${taskKey}/github/publish`, { method: 'POST', body: JSON.stringify({ confirmation: 'PUBLISH', push: true, create_pr: true, commit_changes: true, include_all_changes: true }) })
+      showResult(result.ok ? tr('已推送 GitHub 并创建 Pull Request。', 'Pushed to GitHub and created a pull request.') : (result.message || tr('GitHub 发布未完成。', 'GitHub publish did not complete.')))
+      await refresh()
+    } catch (error) { showResult(error.message) }
+  }
+  const content = route === 'onebot' ? <OneBotPage tr={tr} /> : route === 'tasks' ? <TaskCenterPage state={state} searchQuery={searchQuery} onAdvanceTask={advanceTask} onWorkspaceTask={workspaceTask} onReview={reviewTask} onPublishGithub={publishGithub} tr={tr} /> : route === 'activity' ? <ActivityPage tr={tr} /> : route === 'proofs' ? <ProofsPage tr={tr} /> : route === 'repositories' ? <RepositoriesPage tr={tr} /> : route === 'crew' ? <CrewPage tr={tr} workerStatus={workerStatus} /> : route === 'settings' ? <SettingsPage tr={tr} workerStatus={workerStatus} /> : <FactoryMap state={state} searchQuery={searchQuery} openCommand={() => setShowCommand(true)} onAdvanceTask={advanceTask} onWorkspaceTask={workspaceTask} onReview={reviewTask} onRefresh={refresh} tr={tr} />
   const rail = useMemo(() => <ActivityRail activity={activity} state={state} setActiveView={navigate} openCommand={() => setShowCommand(true)} tr={tr} />, [activity, state, route, lang])
   return <div className="app-shell" data-theme={theme}>
     <Sidebar route={route} onNavigate={navigate} tr={tr} />

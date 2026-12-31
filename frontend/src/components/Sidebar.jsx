@@ -1,8 +1,10 @@
-import { Bot, CheckCircle2, ChevronDown, FileCode2, Grid2X2, ListChecks, Settings2, Sparkles, Video } from 'lucide-react'
+import { Bot, CheckCircle2, ChevronDown, FileCode2, Grid2X2, ListChecks, ListTodo, Settings2, Sparkles, Video, Radio } from 'lucide-react'
 import { cn } from '../lib/cn'
 
 const navItems = [
   ['factory', Grid2X2, '软件工厂', 'Software factory'],
+  ['tasks', ListTodo, '任务中心', 'Task center'],
+  ['onebot', Radio, 'OneBot 面板', 'OneBot panel'],
   ['activity', ListChecks, '活动流', 'Activity'],
   ['proofs', Video, '验证证据', 'Proofs'],
   ['repositories', FileCode2, '代码仓库', 'Repositories'],

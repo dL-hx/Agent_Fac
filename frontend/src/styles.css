@@ -127,3 +127,34 @@ html[data-theme="light"] body{min-height:100vh}
 @keyframes ui-pop{0%{transform:translateY(0) scale(1)}55%{transform:translateY(-2px) scale(1.015)}100%{transform:translateY(-1px) scale(1)}}
 @keyframes ui-pulse{0%,100%{box-shadow:0 0 0 0 rgba(22,122,69,.18)}50%{box-shadow:0 0 0 5px rgba(22,122,69,0)}}
 @media (prefers-reduced-motion:reduce){.app-shell[data-theme="light"] *, .app-shell[data-theme="light"] *::before, .app-shell[data-theme="light"] *::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
+
+/* Final light-theme surface overrides keep the compact factory shell white. */
+.app-shell[data-theme="light"] .topbar,
+.app-shell[data-theme="light"] .factory-toolbar,
+.app-shell[data-theme="light"] .factory-toolbar-inner,
+.app-shell[data-theme="light"] .sidebar,
+.app-shell[data-theme="light"] .right-rail { background: var(--ui-surface); }
+.app-shell[data-theme="light"] .topbar,
+.app-shell[data-theme="light"] .factory-toolbar,
+.app-shell[data-theme="light"] .factory-toolbar-inner { border-color: var(--ui-border); }
+.app-shell[data-theme="light"] .map-canvas,
+.app-shell[data-theme="light"] .factory-canvas { background: var(--ui-surface-soft); }
+.app-shell[data-theme="light"] .factory-view-toggle button { color: var(--ui-muted); }
+.app-shell[data-theme="light"] .factory-view-toggle button:hover,
+.app-shell[data-theme="light"] .factory-view-toggle button.active { color: var(--ui-text); background: var(--ui-surface-muted); border-color: var(--ui-border); }
+.app-shell[data-theme="light"] .sidebar .nav-item.active { background: var(--ui-accent); color: #fff; }
+.app-shell[data-theme="light"] .sidebar .nav-item:hover { background: var(--ui-surface-muted); color: var(--ui-text); }
+.app-shell[data-theme="light"] .factory-brief,
+.app-shell[data-theme="light"] .lane,
+.app-shell[data-theme="light"] .task-card,
+.app-shell[data-theme="light"] .task-list-head,
+.app-shell[data-theme="light"] .task-list-row { background: var(--ui-surface); color: var(--ui-text); border-color: var(--ui-border); }
+.app-shell[data-theme="light"] .factory-brief p,
+.app-shell[data-theme="light"] .brief-heading small,
+.app-shell[data-theme="light"] .brief-stat span,
+.app-shell[data-theme="light"] .task-meta,
+.app-shell[data-theme="light"] .task-id { color: var(--ui-muted); }
+.app-shell[data-theme="light"] .brief-heading strong,
+.app-shell[data-theme="light"] .brief-stat strong,
+.app-shell[data-theme="light"] .task-title { color: var(--ui-text); }
+.app-shell[data-theme="light"] .task-card:hover { background: #fff; }
