@@ -3,6 +3,7 @@ import { Check, CircleCheck, CircleDashed, ArrowRight, X } from 'lucide-react'
 import { crew, phases, progress, timeOf, lanes, categories } from './factory'
 import { Sprite } from './Sprite'
 import { useT } from './i18n'
+import { useBoardMotion } from './useBoardMotion'
 import './board.css'
 
 export function Category({ task }) {
@@ -102,8 +103,10 @@ function Overview({ groups, state, open, children }) {
 
 export function Board({ groups, state, open, children, actions }) {
   const t = useT()
+  const rootRef = useRef(null)
+  useBoardMotion(rootRef, state.tasks, state.paused)
   return (
-    <div className="workspace">
+    <div className="workspace" ref={rootRef}>
       <Overview groups={groups} state={state} open={open}>{children}</Overview>
       {lanes.map(lane => (
         <section key={lane} className="panel lane" data-lane={lane} aria-label={t(lane)}>

@@ -1,0 +1,38 @@
+.task { --signal: var(--purple); }
+.task[data-phase="claim"] { --signal: var(--mint); }
+.task[data-phase="code"] { --signal: var(--amber); }
+.task[data-phase="fix"] { --signal: var(--blue); }
+.task[data-phase="review"], .task[data-phase="done"] { --signal: var(--mint); }
+
+.task.moving-task {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  transition: none;
+  border-color: color-mix(in srgb, var(--signal) 70%, var(--surface));
+  box-shadow: 0 5px 12px #0002, 0 0 18px color-mix(in srgb, var(--signal) 30%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .orbit .sprite, .in-progress .sprite {
+    animation: sprite-float 2.8s ease-in-out var(--offset) infinite;
+  }
+  .sprite .eyes {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: sprite-blink 5.3s ease-in-out var(--offset) infinite;
+  }
+  .factory[data-paused="true"] .sprite, .factory[data-paused="true"] .eyes {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes sprite-float {
+  0%, 100% { transform: translateY(2%) rotate(-2deg); }
+  50% { transform: translateY(-4%) rotate(2deg); }
+}
+
+@keyframes sprite-blink {
+  0%, 44%, 47%, 100% { transform: scaleY(1); }
+  45.5% { transform: scaleY(.1); }
+}
