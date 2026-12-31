@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { sampleRepo, generateMessage, commitChanges } from './commitDemo.js'
+import { sampleRepo, generateMessage, commitChanges, repositoryName, validBranch, deliveryMessage, defaultTemplate } from './commitDemo.js'
 
 test('partial commits keep remaining files and preserve history', () => {
   const repo = sampleRepo('openbot/web')
@@ -20,4 +20,16 @@ test('empty messages and empty selections cannot create commits', () => {
   assert.equal(commitChanges(repo, ' '), repo)
   const empty = { ...repo, selected: [] }
   assert.equal(commitChanges(empty, 'fix'), empty)
+})
+
+test('GitHub repository and branch validation matches server rules', () => {
+  assert.equal(repositoryName('https://github.com/Acme/Demo.git'), 'Acme/Demo')
+  assert.equal(repositoryName('acme/demo/'), 'acme/demo')
+  assert.equal(repositoryName('not a repo'), '')
+  assert.equal(repositoryName('acme/..'), '')
+  assert.equal(validBranch('release/test'), true)
+  assert.equal(validBranch('bad..branch'), false)
+  assert.equal(validBranch('-option'), false)
+  assert.equal(validBranch('feature/.hidden'), false)
+  assert.equal(deliveryMessage(defaultTemplate, { id: 42, title: 'Add CSV export' }), 'feat: Add CSV export (#42)')
 })

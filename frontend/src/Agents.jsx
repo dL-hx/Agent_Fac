@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
 import { Check, CircleCheck, Cpu, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { Drawer, ProgressBar } from './Board'
+import { useDialog } from './Dialog'
 import { Sprite, spriteShapes } from './Sprite'
-import { crew as presets, phases, progress } from './factory'
+import { remote, crew as presets, phases, progress } from './factory'
 import { useT } from './i18n'
 import './agents.css'
 
@@ -11,28 +12,51 @@ const titles = ['圆形', '菱形', '铃铛', '方形', '水滴', '豆子', '五
 
 function AgentEditor({ initial, state, dispatch, close }) {
   const t = useT()
+  const dialog = useDialog()
   const [draft, set] = useState(initial)
+  const [saving, setSaving] = useState(false)
   const creating = initial.id == null
   const name = draft.name.trim()
   const duplicate = state.crew.some(a => !a.archived && a.id !== draft.id && a.name.toLowerCase() === name.toLowerCase())
   const busy = !creating && state.tasks.some(task => task.agent === draft.id && task.phase !== 'done')
-  function cancel(e) {
-    if (draft !== initial && !window.confirm(t('Discard unsaved changes?', '放弃未保存的更改？'))) {
+  async function cancel(e) {
+    if (saving) {
+      e?.preventDefault()
+      return
+    }
+    if (draft !== initial && !(await dialog.confirm({
+      tone: 'warning',
+      title: t('Discard changes?', '放弃更改？'),
+      message: t('Discard unsaved changes?', '放弃未保存的更改？'),
+      confirmLabel: t('Discard', '放弃更改'),
+      cancelLabel: t('Keep editing', '继续编辑'),
+    }))) {
       e?.preventDefault()
       return
     }
     close()
   }
-  function save(e) {
+  async function save(e) {
     e.preventDefault()
-    if (!name || duplicate) return
-    dispatch({ type: 'saveAgent', id: draft.id, agent: { ...draft, name, role: draft.role.trim(), prompt: draft.prompt.trim() }, now: Date.now() })
-    close(true)
+    if (!name || duplicate || saving) return
+    setSaving(true)
+    const result = await dispatch({ type: 'saveAgent', id: draft.id, agent: { ...draft, name, role: draft.role.trim(), prompt: draft.prompt.trim() }, now: Date.now() })
+    setSaving(false)
+    if (result !== false) close(true)
   }
-  function remove() {
-    if (busy || !window.confirm(t('Remove ' + initial.name + '? Past tasks and activity will be kept.', '移除「' + initial.name + '」？历史任务和活动记录会保留。'))) return
-    dispatch({ type: 'removeAgent', id: initial.id })
-    close()
+  async function remove() {
+    if (busy || saving) return
+    const ok = await dialog.confirm({
+      tone: 'danger',
+      title: t('Remove agent', '移除员工'),
+      message: t(`Remove ${initial.name}? Past tasks and activity will be kept.`, `移除「${initial.name}」？历史任务和活动记录会保留。`),
+      confirmLabel: t('Remove', '移除'),
+    })
+    if (!ok) return
+    setSaving(true)
+    const result = await dispatch({ type: 'removeAgent', id: initial.id })
+    setSaving(false)
+    if (result !== false) close()
   }
   const palette = colors.includes(initial.color) ? colors : [...colors, initial.color]
   return <Drawer title={creating ? t('Add agent', '新增员工') : t('Edit agent', '编辑员工')} close={cancel}>
@@ -67,20 +91,24 @@ function AgentEditor({ initial, state, dispatch, close }) {
           <option value="">{t('Workspace default','工作区默认')}</option>
           {state.models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select>
-        <small>{t('Used for demo tasks and tasks set to follow the assigned agent.', '用于示例任务和选择「跟随接单员工」的任务。')}</small>
+        <small>{remote
+          ? t('Used for tasks set to follow the assigned agent.', '用于选择「跟随接单员工」的任务。')
+          : t('Used for demo tasks and tasks set to follow the assigned agent.', '用于示例任务和选择「跟随接单员工」的任务。')}</small>
       </label>
       <label>{t('System instructions','系统提示词')}
         <textarea rows="4" maxLength={4000} value={draft.prompt} onChange={e => set({ ...draft, prompt: e.target.value })}
           placeholder={t('Describe responsibilities and coding standards…', '描述工作职责、开发规范和交付要求…')} />
-        <small>{t('Saved locally. No model requests are sent.', '仅保存在本地，暂不调用模型。')}</small>
+        <small>{remote
+          ? t('Appended to the CrewAI instructions for tasks this agent claims.', '接单后作为附加要求写入 CrewAI 任务指令。')
+          : t('Saved locally. No model requests are sent.', '仅保存在本地，暂不调用模型。')}</small>
       </label>
       <label className="agent-enabled"><input type="checkbox" checked={draft.enabled}
         onChange={e => set({ ...draft, enabled: e.target.checked })} />{t('Accept new tasks','允许领取新任务')}</label>
       {busy && <small>{t('Disable first and finish the current task before removal.', '请先停用，当前任务交付后即可移除。')}</small>}
       <div className="task-actions">
-        {!creating && <button type="button" className="remove-agent" disabled={busy} onClick={remove}><Trash2 size={15} />{t('Remove','移除')}</button>}
-        <button type="button" className="secondary" onClick={cancel}>{t('Cancel','取消')}</button>
-        <button className="primary" disabled={!name || duplicate}><Check size={15} />{creating ? t('Add agent','新增员工') : t('Save changes','保存修改')}</button>
+        {!creating && <button type="button" className="remove-agent" disabled={busy || saving} onClick={remove}><Trash2 size={15} />{t('Remove','移除')}</button>}
+        <button type="button" className="secondary" disabled={saving} onClick={cancel}>{t('Cancel','取消')}</button>
+        <button className="primary" disabled={!name || duplicate || saving}><Check size={15} />{creating ? t('Add agent','新增员工') : t('Save changes','保存修改')}</button>
       </div>
     </form>
   </Drawer>
@@ -150,7 +178,7 @@ export function Agents({ state, dispatch, open }) {
           </button>
           <footer>
             <Cpu size={14} /><span title={model?.name}>{model?.name}</span>
-            <CircleCheck size={14} />{state.totals[id]} {t('shipped','已交付')}
+            <CircleCheck size={14} />{state.totals[id] ?? 0} {t('shipped','已交付')}
             <label className="auto-control" title={toggle + ' ' + name}>
               <input type="checkbox" role="switch" aria-label={toggle + ' ' + name} checked={enabled}
                 onChange={() => dispatch({ type: 'saveAgent', id, agent: { ...agent, enabled: !enabled }, now: Date.now() })} />

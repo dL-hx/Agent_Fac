@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { ArrowUpRight, Building2, Check, Flag, Pencil, Plus, Search, UserRound } from 'lucide-react'
+import { ArrowUpRight, Building2, Check, Download, FileCode2, Flag, FolderCode, Pencil, Plus, Search, UserRound } from 'lucide-react'
 import { Category, Drawer, ProgressBar } from './Board'
+import { useDialog } from './Dialog'
 import { Sprite } from './Sprite'
 import { categories, phases, progress } from './factory'
 import { useT } from './i18n'
@@ -28,12 +29,60 @@ function PriorityOptions() {
   return Object.entries(priorities).map(([key, names]) => <option key={key} value={key}>{t(...names)}</option>)
 }
 
+function ProjectFiles({ task }) {
+  const t = useT()
+  const files = task.files
+  const [active, setActive] = useState(files[0].path)
+  const file = files.find(f => f.path === active) || files[0]
+  function download(item) {
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([item.content], { type: 'text/plain' }))
+    link.download = item.path.split('/').pop()
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+  return (
+    <details className="task-project" open>
+      <summary><FolderCode size={15} />{t('Delivered project', '交付项目')} · {files.length} {t('files', '个文件')}</summary>
+      <div className="project-files">
+        {files.map(f => (
+          <button key={f.path} type="button" aria-pressed={f.path === file.path} title={f.path}
+            onClick={() => setActive(f.path)}>
+            <FileCode2 size={13} /><span>{f.path}</span>
+          </button>
+        ))}
+      </div>
+      <pre className="project-code" tabIndex={0}>{file.content}</pre>
+      <div className="project-actions">
+        <button className="secondary" type="button" onClick={() => download(file)}>
+          <Download size={14} />{t('Download file', '下载该文件')}
+        </button>
+        <small>{t('These files are written into the workspace directory.', '这些文件已写入工作区目录，可在「工作区目录」中查看。')}</small>
+      </div>
+    </details>
+  )
+}
+
 export function TaskBrief({ task, state }) {
   const t = useT()
   const criteria = (task.acceptance || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   const model = task.model
   return (
     <div className="task-brief">
+      {task.error && <p role="alert" style={{color:'var(--rose)'}}>{task.error}</p>}
+      {task.plan && <><h3>主控分派 · 第 {task.attempt} 轮</h3><p>开发：{task.plan.developer}</p><p>审核：{task.plan.reviewer}</p></>}
+      {task.summary && <><h3>主控结论</h3><p>{task.summary}</p></>}
+      {task.audit && <><h3>审核报告</h3><p>{task.audit}</p></>}
+      {task.checks && <p>{task.checks}</p>}
+      {task.files?.length ? <ProjectFiles task={task} /> : task.artifact && <details><summary>开发成果 · 查看源码和说明</summary>
+        <pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{task.artifact}</pre>
+        <button className="secondary" onClick={()=>{
+          const link=document.createElement('a')
+          link.href=URL.createObjectURL(new Blob([task.artifact],{type:'text/plain'}))
+          link.download='task-'+task.id+'.md'
+          link.click()
+          setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+        }}>下载交付内容</button></details>}
       <dl>
         <dt>{t('Workspace', '工作区')}</dt><dd>{state.workspace.name}</dd>
         <dt>{t('Priority', '优先级')}</dt><dd><Priority value={task.priority} /></dd>
@@ -167,10 +216,19 @@ export function Tasks({ state, open }) {
 
 export function TaskEditor({ state, task, dispatch, open, close }) {
   const t = useT()
-  const [title, setTitle] = useState(task?.title || '')
+  const dialog = useDialog()
+  const [title, setTitle] = useState(task?.custom ? task.title : t(task?.title || ''))
+  const [choice,setChoice]=useState(task?.model?.id ?? state.defaultModelId)
+  const [sending,setSending]=useState(false)
   const [dirty, setDirty] = useState(false)
-  function cancel(event) {
-    if (dirty && !window.confirm(t('Discard unsaved changes?', '放弃未保存的任务修改？'))) {
+  async function cancel(event) {
+    if (dirty && !(await dialog.confirm({
+      tone: 'warning',
+      title: t('Discard changes?', '放弃更改？'),
+      message: t('Discard unsaved changes?', '放弃未保存的任务修改？'),
+      confirmLabel: t('Discard', '放弃更改'),
+      cancelLabel: t('Keep editing', '继续编辑'),
+    }))) {
       event?.preventDefault()
       return
     }
@@ -188,23 +246,28 @@ export function TaskEditor({ state, task, dispatch, open, close }) {
       </Drawer>
     )
   }
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault()
     if (!title.trim()) return
     const data = new FormData(event.currentTarget)
-    dispatch({
+    if(sending) return
+    setSending(true)
+    const follow = canFollow && data.get('modelId') === 'agent'
+    const result=await dispatch({
       type: task ? 'edit' : 'create', id: task?.id, title: title.trim(),
       description: data.get('description').trim(), acceptance: data.get('acceptance').trim(),
-      priority: data.get('priority'), modelId: data.get('modelId'), source: data.get('source'),
-      useAgentModel: data.get('modelId') === 'agent',
+      priority: data.get('priority'), modelId: follow ? 'agent' : data.get('modelId'),
+      useAgentModel: follow, source: data.get('source'),
       category: data.get('category'), now: Date.now(),
     })
-    open({ task: task?.id ?? state.nextTaskId })
+    setSending(false)
+    if(result!==false) open({ task: result?.id ?? task?.id ?? state.nextTaskId })
   }
   return (
     <Drawer title={task ? t('Edit task', '编辑任务') + ' #' + task.id : t('New task', '新建任务')} close={cancel}>
       <form className="task-editor" onChange={() => setDirty(true)} onSubmit={submit}>
         <div className="task-workspace"><Building2 size={15} />{t('Workspace', '工作区')} · {state.workspace.name}</div>
+         {state.api && <small>任务内容会提交给所选模型，由主控分派开发和审核。请勿填写密钥。成果是写入工作区目录的完整项目文件。</small>}
         <label>{t('Task title', '任务标题')}
           <input required maxLength={80} value={title} onChange={event => setTitle(event.target.value)}
             placeholder={t('Add CSV export to reports', '为报表添加 CSV 导出功能')} />
@@ -233,7 +296,8 @@ export function TaskEditor({ state, task, dispatch, open, close }) {
           </select>
         </label>
         <label>{t('Model', '模型')}
-          <select name="modelId" defaultValue={canFollow && task?.useAgentModel ? 'agent' : savedModel?.id ?? state.defaultModelId}>
+          <select name="modelId" onChange={e=>setChoice(e.target.value)}
+            defaultValue={canFollow && task?.useAgentModel ? 'agent' : savedModel?.id ?? state.defaultModelId}>
             {canFollow && <option value="agent">{t('Assigned agent’s model', '跟随接单员工')}</option>}
             {removed && <option value={savedModel.id}>{savedModel.name} · {t('Removed', '已移除')}</option>}
             {!removed && !state.models.length && <option value="">{t('Unassigned', '未分配')}</option>}
@@ -243,10 +307,12 @@ export function TaskEditor({ state, task, dispatch, open, close }) {
               </option>
             ))}
           </select>
+          {canFollow && <small>{t('Follow assigned agent uses that employee’s preferred model, or the workspace default.', '选择「跟随接单员工」时使用该员工的首选模型，未设置则用工作区默认模型。')}</small>}
         </label>
+        {state.warnings?.[choice] && <p style={{color:"var(--amber)"}}>{state.warnings[choice]}</p>}
         <div className="task-actions">
           <button type="button" className="secondary" onClick={cancel}>{t('Cancel', '取消')}</button>
-          <button className="primary" disabled={!title.trim()} type="submit">
+          <button className="primary" disabled={sending || !title.trim()} type="submit">
             {task ? <><Check size={16} />{t('Save changes', '保存修改')}</> :
               <><Plus size={16} />{t('Add to queue', '加入派工队列')}</>}
           </button>

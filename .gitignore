@@ -3,3 +3,13 @@ dist/
 *.local
 *.log
 .DS_Store
+
+.venv/
+backend/data/
+__pycache__/
+work-build/
+
+.env
+.env.*
+!.env.example
+.run/

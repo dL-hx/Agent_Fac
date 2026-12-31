@@ -5,7 +5,8 @@ import { LanguageSwitch, useT } from './i18n'
 import { SpriteLibrary } from './Sprite'
 import { Board, Details } from './Board'
 import { Agents } from './Agents'
-import { groupTasks } from './factory'
+import { groupTasks, remote } from './factory'
+import { useRemote } from './remote'
 import { useWorkspaces } from './workspaces'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { Models, starterModels } from './Models'
@@ -14,6 +15,7 @@ import { Tasks, TaskBrief, TaskEditor } from './Tasks'
 import { ActivityChart, ActivityPage, ActivityTicker } from './Activity'
 import { GitCommitHorizontal } from 'lucide-react'
 import { Commits } from './Commits.jsx'
+import { DialogProvider } from './Dialog'
 
 function showActivity() {
   window.location.hash = 'activity'
@@ -29,14 +31,19 @@ function Clock() {
 }
 
 export function App() {
+  const useStore = remote ? useRemote : useWorkspaces
+  const store = useStore(starterModels)
+  if (!store.state) return <div style={{padding:36}}>正在连接本机 CrewAI 服务… <button onClick={store.refresh}>重试</button></div>
+  return <DialogProvider><Workspace {...store} /></DialogProvider>
+}
+function Workspace({state,dispatch,spaces,failed,offline,error}) {
   const t = useT()
-  const { state, dispatch, spaces, failed } = useWorkspaces(starterModels)
   const [view, open] = useState(null)
   const tick = useEffectEvent(() => {
     if (!document.hidden) dispatch({ type: 'tick', now: Date.now(), holdTask: view?.task, holdAgent: view?.agent, editingTask: view?.edit })
   })
   useEffect(() => {
-    if (state.paused) return
+    if (remote || state.paused) return
     const timer = setInterval(() => tick(), 500)
     return () => clearInterval(timer)
   }, [state.paused])
@@ -75,7 +82,7 @@ export function App() {
     </button>
   )
   return (
-    <div className="factory" data-paused={state.paused}>
+    <div className={remote ? "factory real" : "factory"} data-paused={state.paused}>
       <SpriteLibrary />
       <header className="topbar">
         <span className="brand"><img width="29" height="29" src="/bot.svg" alt="" />OpenBOT</span>
@@ -94,20 +101,20 @@ export function App() {
         {navLink('commits', GitCommitHorizontal)}
         {navLink('activity', Activity)}
         {navLink('agents', Users)}
-        {navLink('models', Settings2)}
+        <span className="rail-end">{navLink('models', Settings2)}</span>
       </nav>
       <main key={state.workspace.id}>
         <div className="board-heading">
           <div>
             <h1>{pages[page]}</h1>
             {page === 'commits' ? <div className="metadata">
-              <span>GitHub · {t('Local demo only', '仅本地演示')}</span>
-              <span className="mock-badge">{t('No remote changes', '不会写入远程仓库')}</span>
+              <span>GitHub · {remote ? t('Server pushes', '服务端推送') : t('Simulation', '模拟运行')}</span>
+              <span className="mock-badge">{remote ? t('Server-side credentials', '凭据保存在服务端') : t('Local only', '仅保存在浏览器')}</span>
             </div> : <div className="metadata">
               <span><Users size={14} />{state.crew.filter(a => !a.archived).length} {t('agents')}</span>
               <span className="source-count"><Boxes size={14} />{state.sources.length} {t('sources')}</span>
               <span><Clock3 size={14} />{state.paused ? t('Paused','已暂停') : t('On a schedule')}</span>
-              <span className="mock-badge">{t('Simulation', '模拟运行')}</span>
+              <span className="mock-badge">{remote ? 'CrewAI 驱动' : t('Simulation', '模拟运行')}</span>
             </div>}
           </div>
           {page !== 'models' && page !== 'commits' && page !== 'agents' && <RunControls state={state} dispatch={dispatch} open={open} />}
@@ -115,6 +122,7 @@ export function App() {
         {page === 'agents' && <Agents state={state} dispatch={dispatch} open={open} />}
         {page === 'models' && <Models state={state} dispatch={dispatch} />}
         {page === 'commits' && <Commits state={state} dispatch={dispatch} />}
+
         {page === 'tasks' && <Tasks state={state} open={open} />}
         {page === 'activity' && <ActivityPage state={state} open={open} />}
         {page === 'factory' && (
@@ -126,6 +134,7 @@ export function App() {
           </>
         )}
       </main>
+      {(offline || error) && <p className="save-error" role="alert">{offline ? '连接中断，正在重连，写入已停用' : error}</p>}
       {failed && <p className="save-error" role="alert">{t('Browser storage unavailable. Changes are temporary.', '无法保存到浏览器，本次修改仅临时有效。')}</p>}
       {view?.spaces && <WorkspaceMenu state={state} spaces={spaces} dispatch={dispatch} close={close} />}
       {(view?.create || (view?.edit && state.tasks.some(item => item.id === view.edit))) && (

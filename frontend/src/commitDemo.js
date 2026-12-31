@@ -29,9 +29,9 @@ const examples = {
  }`),
     file('tests/tasks.spec.js', 'test status filtering', '测试任务状态筛选', `+import { test, expect } from '@playwright/test'
 +
-+test('filter completed tasks', async ({ page }) => {
++test('筛选已完成的任务', async ({ page }) => {
 +  await page.goto('/tasks')
-+  await page.getByText('Completed').click()
++  await page.getByText('已完成').click()
 +  await expect(page.locator('tbody tr')).toHaveCount(2)
 +})`),
   ],
@@ -45,20 +45,20 @@ const examples = {
 +  return true
  }`),
     file('test/queue.test.js', 'test duplicate jobs', '测试重复任务拦截', ` import { enqueue } from '../src/queue.js'
-+test('rejects duplicate jobs', () => {
++test('拒绝重复任务', () => {
 +  const queue = [{ id: 7 }]
 +  expect(enqueue(queue, { id: 7 })).toBe(false)
 +  expect(queue).toHaveLength(1)
 +})`),
   ],
   docs: [
-    file('guide/setup.md', 'update setup instructions', '更新本地启动说明', ` # Quick start
--Run npm install.
-+Use Node.js 22.12 or newer.
+    file('guide/setup.md', 'update setup instructions', '更新本地启动说明', ` # 快速开始
+-运行 npm install。
++请使用 Node.js 22.12 或更高版本。
 +
-+1. Run npm ci.
-+2. Run npm run dev.
-+3. Open the local URL.`),
++1. 运行 npm ci。
++2. 运行 npm run dev。
++3. 打开本地网址。`),
   ],
 }
 
@@ -69,8 +69,8 @@ export function sampleRepo(project) {
     files, selected: files.map(f => f.path), draft: null,
     history: [{
       id: ({ web: '8b31ea2', docs: 'af256be', core: 'c530fa1' })[scope] || '345af21',
-      message: 'docs: add project overview', author: 'OpenBOT',
-      files: [file('README.md', '', '', '+# ' + project + '\n+\n+Part of the OpenBOT workspace.')],
+      message: '文档：添加项目概览', author: 'OpenBOT',
+      files: [file('README.md', '', '', '+# ' + project + '\n+\n+此项目属于 OpenBOT 工作区。')],
     }],
   }
 }

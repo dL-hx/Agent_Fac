@@ -117,6 +117,51 @@
 .task-brief ul { margin: 0; padding-inline-start: 20px; }
 .task-brief li + li { margin-top: 5px; }
 .task-brief li::marker { color: var(--accent); }
+.task-project {
+  margin: 14px 0;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--raised);
+}
+.task-project summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text);
+}
+.project-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.project-files button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--body);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.project-files button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-files button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.project-code {
+  max-height: 320px;
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+}
+.project-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.project-actions small { color: var(--muted); }
 .task-editor, .task-editor label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .task-workspace { color: var(--muted); font-size: 13px; }
 .task-editor label { gap: 6px; font-size: 13px; color: var(--body); }

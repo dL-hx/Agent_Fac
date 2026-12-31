@@ -1,3 +1,4 @@
+export const remote = typeof window !== 'undefined' && !new URLSearchParams(location.search).has('mock')
 export const lanes = ['Todo', 'Working', 'Ready', 'Shipped']
 
 export const phases = {
@@ -10,6 +11,12 @@ export const phases = {
   done:   { lane: 'Shipped', label: 'Shipped',         from: 100, to: 100 },
 }
 
+if (remote) {
+  phases.claim.label = '主控分派'
+  phases.code.label = '开发实现'
+  phases.test.label = '质量复核'
+  phases.fix.label = '需要处理'
+}
 export const categories = {
   Feature: 'purple', Safety: 'mint', Speed: 'amber', Bug: 'rose', Design: 'blue',
 }
@@ -32,7 +39,7 @@ export const crew = [
   ['Igor', '#ffae25', 'pentagon'],
   ['Lena', '#f6976c', 'gem'],
 ].map(([name, color, shape], id) => ({
-  id, name, color, shape, enabled: true, role: '', prompt: '', modelId: '',
+  id, name, color, shape, enabled: true, role: '', prompt: '', modelId: '', archived: false,
 }))
 
 const jobs = [

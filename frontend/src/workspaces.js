@@ -13,6 +13,12 @@ function blank(workspace, sources, models) {
   }
 }
 
+function normalize(space) {
+  const roster = Array.isArray(space.crew) && space.crew.length ? space.crew : crew
+  const totals = Array.isArray(space.totals) ? space.totals.slice(0, roster.length) : []
+  return { ...space, crew: roster, totals: totals.concat(Array(Math.max(0, roster.length - totals.length)).fill(0)) }
+}
+
 function load(models) {
   const spaces = {}
   let selected
@@ -22,7 +28,7 @@ function load(models) {
       if (!key.startsWith(prefix)) continue
       const data = JSON.parse(localStorage.getItem(key))
       if (data?.workspace?.id && data.models?.length && Array.isArray(data.tasks)) {
-        spaces[data.workspace.id] = { crew, ...data }
+        spaces[data.workspace.id] = normalize({ crew, ...data })
       }
     }
   } catch {
@@ -67,7 +73,7 @@ function reduceSpace(state, action) {
 function reducer(store, action) {
   const { selected, spaces } = store
   if (action.type === 'sync') {
-    const space = { crew, ...action.space }
+    const space = normalize({ crew, ...action.space })
     return { ...store, spaces: { ...spaces, [space.workspace.id]: space } }
   }
   if (action.type === 'switch') return { ...store, selected: action.id }
@@ -91,7 +97,7 @@ export function useWorkspaces(models) {
         if (localStorage.getItem(event.key) !== event.newValue) return
         const space = JSON.parse(event.newValue)
         if (space?.workspace?.id && Array.isArray(space.tasks) && space.models?.length) {
-          dispatch({ type: 'sync', space })
+          dispatch({ type: 'sync', space: normalize({ crew, ...space }) })
         }
       } catch {
         setFailed(true)

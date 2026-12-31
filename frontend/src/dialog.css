@@ -1,0 +1,73 @@
+.alert-dialog {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 20px;
+  color: var(--text);
+  width: min(420px, calc(100vw - 32px));
+  max-height: min(80dvh, 640px);
+  overflow-y: auto;
+  box-shadow: var(--lift);
+}
+.alert-dialog[open] { animation: alert-in 180ms ease-out; }
+.alert-dialog::backdrop { background: var(--veil); animation: alert-veil 180ms ease-out; }
+@keyframes alert-in { from { opacity: 0; transform: translateY(8px) scale(.97); } }
+@keyframes alert-veil { from { opacity: 0; } }
+.alert-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.alert-head h2 { font-size: 16px; overflow-wrap: anywhere; }
+.alert-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  flex: none;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+}
+.alert-message { color: var(--body); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.alert-detail {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  max-height: 160px;
+  overflow-y: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--body);
+}
+.alert-detail li { padding: 2px 0; overflow-wrap: anywhere; }
+.alert-field { display: grid; gap: 6px; margin-top: 14px; font-size: 13px; color: var(--body); }
+.alert-field textarea {
+  border: 1px solid var(--edge);
+  background: var(--canvas);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 72px;
+}
+.alert-field small { color: var(--muted); font-size: 12px; }
+.alert-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.alert-actions .danger {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rose);
+  background: color-mix(in srgb, var(--rose) 13%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--rose) 42%, transparent);
+}
+.alert-actions .danger:not(:disabled):hover { background: color-mix(in srgb, var(--rose) 24%, var(--surface)); }
+@media (max-width: 480px) {
+  .alert-dialog { padding: 16px; }
+  .alert-actions { flex-direction: column-reverse; }
+  .alert-actions button { width: 100%; }
+}

@@ -1,17 +1,18 @@
 import { memo, useState } from 'react'
 import { Activity, ArrowRight, ChevronRight, Pause, Play, Search, UserRound } from 'lucide-react'
-import { timeOf } from './factory'
+import { remote, timeOf } from './factory'
 import { useT } from './i18n'
 import { Sprite } from './Sprite'
 import './activity.css'
 
 const actions = {
+  blocked: ['Blocked','需要处理','rose'],
   edit: ['Edited task', '编辑任务', 'blue'],
   queue: ['Created', '新建任务', 'idle'],
   claim: ['Claimed', '领取任务', 'blue'],
   code: ['Started coding', '编写代码', 'purple'],
   fix: ['Started debugging', '修复缺陷', 'rose'],
-  test: ['Started tests', '运行测试', 'blue'],
+  test: ['Started tests', remote?'复核成果':'运行测试', 'blue'],
   review: ['Requested review', '提交审核', 'amber'],
   done: ['Approved and shipped', '审核通过并交付', 'mint'],
   rework: ['Requested changes', '退回修改', 'rose'],

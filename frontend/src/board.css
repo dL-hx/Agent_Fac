@@ -203,3 +203,8 @@
   h1 { font-size: 21px; }
   .metadata { gap: 10px; font-size: 11px; }
 }
+
+.real .task-brief p {overflow-wrap:anywhere;white-space:pre-wrap}
+.real .task-brief details {margin:12px 0;cursor:pointer}
+.real .task-brief pre {font-size:12px;max-height:360px;overflow:auto}
+.real .save-error {z-index:1000}

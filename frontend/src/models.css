@@ -83,3 +83,44 @@
   .model-line > div:nth-child(3) { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
   .model-line > div:nth-child(3) small { margin: 0; }
 }
+
+.role-models {display:flex;flex-wrap:wrap;gap:12px 28px;padding:12px 0;font-size:13px}
+.role-models span {margin-left:10px;color:var(--muted);overflow-wrap:anywhere}
+
+.token-card {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+}
+.token-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.token-head strong { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.token-head strong svg { color: var(--accent); }
+.token-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.token-status[data-ok="true"] { color: var(--mint); }
+.token-status[data-ok="false"] { color: var(--amber); }
+.token-mask { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 0; }
+.token-mask code {
+  font-family: var(--mono); font-size: 12px; letter-spacing: .06em; color: var(--body);
+  background: var(--canvas); border: 1px solid var(--edge); border-radius: 6px; padding: 3px 8px;
+}
+.token-mask small { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.token-form { display: grid; gap: 10px; }
+.token-form label { display: grid; gap: 6px; color: var(--body); }
+.token-form small { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.token-input { display: flex; align-items: center; gap: 6px; }
+.token-input input {
+  flex: 1; min-width: 0; border-radius: 6px; border: 1px solid var(--edge);
+  padding: 9px; background: var(--canvas); color: var(--text); font-family: var(--mono);
+}
+.token-input input[aria-invalid="true"] { border-color: var(--rose); }
+.token-input .icon-button { width: 34px; height: 34px; flex: none; }
+.token-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.token-actions button { gap: 6px; }
+.token-notice { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--mint); font-size: 12px; line-height: 1.6; }
+.token-notice svg { margin-top: 2px; flex: none; }
+.token-error { margin: 0; color: var(--rose); font-size: 12px; line-height: 1.6; }

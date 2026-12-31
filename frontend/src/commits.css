@@ -84,6 +84,9 @@
 .git-line button:hover { text-decoration: underline; }
 .git-check { cursor: pointer; color: var(--body); }
 .git-editor .primary, .git-editor .secondary { justify-content: center; min-height: 40px; }
+.git-editor p.git-alert { display: block; color: var(--rose); line-height: 1.6; }
+.git-editor p.git-note { color: var(--mint); font-size: 12px; line-height: 1.6; align-items: flex-start; }
+.git-editor p.git-note svg { margin-top: 2px; }
 .git-empty { display: grid; justify-items: center; padding: 48px 0; gap: 16px; }
 @media (max-width: 1000px) {
   .git-page { grid-template-columns: 210px minmax(0,1fr); grid-template-rows: auto; }

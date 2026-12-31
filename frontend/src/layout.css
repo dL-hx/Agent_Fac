@@ -27,6 +27,7 @@
   border-right: 1px solid var(--line);
 }
 .rail .icon-button { width: 38px; height: 38px; }
+.rail-end { margin-top: auto; display: flex; }
 :root[data-theme="light"] .rail .icon-button:is(.current, :hover) { background: var(--raised); }
 main {
   background: var(--canvas);
@@ -64,6 +65,7 @@ main {
   .factory { display: flex; flex-direction: column; }
   .topbar { min-height: var(--bar); }
   .rail { flex-direction: row; padding: 4px var(--gutter); border: 0; }
+  .rail-end { margin-top: 0; margin-inline-start: auto; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .brand { font-size: 17px; gap: 6px; }
   .brand img { width: 25px; height: 25px; }
