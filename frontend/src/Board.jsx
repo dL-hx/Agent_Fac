@@ -3,7 +3,7 @@ import { Check, CircleCheck, CircleDashed, ArrowRight, X } from 'lucide-react'
 import { crew, phases, progress, timeOf, lanes, categories } from './factory'
 import { Sprite } from './Sprite'
 import { useT } from './i18n'
-import { useBoardMotion } from './useBoardMotion'
+import { useBoardMotion, useSpriteJumps } from './useBoardMotion'
 import './board.css'
 
 export function Category({ task }) {
@@ -38,7 +38,9 @@ const TaskCard = memo(function TaskCard({ task, open }) {
         <span className="in-progress">
           <span className="status"><span>{t(phases[phase].label)}</span> <span>{progress(task)}%</span></span>
           <ProgressBar task={task} />
-          <Sprite id={agent} />
+          <span className="sprite-slot" data-dock={agent} style={{ '--ink': crew[agent].color }} title={crew[agent].name}>
+            {phase !== 'claim' && <Sprite id={agent} />}
+          </span>
         </span>
       ) : phase === 'review' ? (
         <span className="status review">
@@ -57,18 +59,20 @@ const TaskCard = memo(function TaskCard({ task, open }) {
 function Workstation({ agent, task, total, open }) {
   const t = useT()
   const { id, name, color } = agent
-  const info = `${name} · #${task.id} ${t(task.title)} · ${t(phases[task.phase].label)} ${progress(task)}% · ${total} ${t('shipped','项已交付')}`
+  const away = task && phases[task.phase].lane === 'Working'
+  const assignment = task ? `#${task.id} ${t(task.title)} · ${t(phases[task.phase].label)} ${progress(task)}%` : t('Idle', '空闲')
+  const info = `${name} · ${assignment} · ${total} ${t('shipped','项已交付')}`
   return (
     <button className="worker" onClick={() => open({ agent: id })} aria-label={info} title={info}>
-      <span className="orbit" style={{ '--ink': color }}>
+      <span className="orbit" data-home={id} style={{ '--ink': color }}>
         <svg viewBox="0 0 48 48" className="meter" aria-hidden="true">
           <circle cx="24" cy="24" r="22" />
-          <circle cx="24" cy="24" r="22" pathLength="100" strokeDasharray={`${progress(task)} 100`} />
+          {task && <circle cx="24" cy="24" r="22" pathLength="100" strokeDasharray={`${progress(task)} 100`} />}
         </svg>
-        <Sprite id={id} />
+        {away ? <span className="away-id">#{task.id}</span> : <Sprite id={id} />}
       </span>
       <span className="name">{name}</span>
-      <span className="worker-meta">#{task.id} <Check size={11} />{total}</span>
+      <span className="worker-meta">{task ? (away ? progress(task) + '%' : '#' + task.id) : t('Idle','空闲')} <Check size={11} />{total}</span>
     </button>
   )
 }
@@ -104,6 +108,7 @@ function Overview({ groups, state, open, children }) {
 export function Board({ groups, state, open, children, actions }) {
   const t = useT()
   const rootRef = useRef(null)
+  useSpriteJumps(rootRef, state.tasks, state.paused)
   useBoardMotion(rootRef, state.tasks, state.paused)
   return (
     <div className="workspace" ref={rootRef}>
