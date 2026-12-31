@@ -80,10 +80,19 @@ function saveTask(state, action) {
     source: available.includes(action.source) ? action.source : existing?.source ?? available[0] ?? '',
     category: Object.hasOwn(categories, action.category) ? action.category : existing?.category ?? 'Feature',
   }
+  const changesScope = existing && ['title', 'description', 'acceptance', 'source', 'category', 'model']
+    .some(field => existing[field] !== task[field])
+  const restart = changesScope && ['code', 'fix', 'test', 'review'].includes(existing.phase)
+  if (restart) {
+    task.phase = 'code'
+    task.fraction = 0
+  }
+  const events = [event(task, action.now, editing ? 'edit' : 'queue', true)]
+  if (restart) events.push(event(task, action.now))
   const tasks = editing ? state.tasks.map(t => t === existing ? task : t) : [...state.tasks, task]
   return dispatchQueue({
     ...state, tasks, nextTaskId: state.nextTaskId + (editing ? 0 : 1),
-    events: appendEvents(state.events, [event(task, action.now, editing ? 'edit' : 'queue', true)]),
+    events: appendEvents(state.events, events),
   }, action)
 }
 

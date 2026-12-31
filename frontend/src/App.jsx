@@ -119,7 +119,7 @@ export function App() {
       </main>
       {failed && <p className="save-error" role="alert">{t('Browser storage unavailable. Changes are temporary.', '无法保存到浏览器，本次修改仅临时有效。')}</p>}
       {view?.spaces && <WorkspaceMenu state={state} spaces={spaces} dispatch={dispatch} close={close} />}
-      {(view?.create || view?.edit) && (
+      {(view?.create || (view?.edit && state.tasks.some(item => item.id === view.edit))) && (
         <TaskEditor key={view.edit ?? 'new'} state={state} task={state.tasks.find(item => item.id === view.edit)}
           dispatch={dispatch} open={open} close={close} />
       )}

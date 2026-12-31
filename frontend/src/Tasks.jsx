@@ -167,6 +167,14 @@ export function Tasks({ state, open }) {
 export function TaskEditor({ state, task, dispatch, open, close }) {
   const t = useT()
   const [title, setTitle] = useState(task?.title || '')
+  const [dirty, setDirty] = useState(false)
+  function cancel(event) {
+    if (dirty && !window.confirm(t('Discard unsaved changes?', '放弃未保存的任务修改？'))) {
+      event?.preventDefault()
+      return
+    }
+    close()
+  }
   const savedModel = task?.model
   const removed = savedModel && !state.models.some(model => model.id === savedModel.id)
   const sources = task?.source && !state.sources.includes(task.source) ? [task.source, ...state.sources] : state.sources
@@ -191,8 +199,8 @@ export function TaskEditor({ state, task, dispatch, open, close }) {
     open({ task: task?.id ?? state.nextTaskId })
   }
   return (
-    <Drawer title={task ? t('Edit task', '编辑任务') + ' #' + task.id : t('New task', '新建任务')} close={close}>
-      <form className="task-editor" onSubmit={submit}>
+    <Drawer title={task ? t('Edit task', '编辑任务') + ' #' + task.id : t('New task', '新建任务')} close={cancel}>
+      <form className="task-editor" onChange={() => setDirty(true)} onSubmit={submit}>
         <div className="task-workspace"><Building2 size={15} />{t('Workspace', '工作区')} · {state.workspace.name}</div>
         <label>{t('Task title', '任务标题')}
           <input required maxLength={80} value={title} onChange={event => setTitle(event.target.value)}
@@ -233,7 +241,7 @@ export function TaskEditor({ state, task, dispatch, open, close }) {
           </select>
         </label>
         <div className="task-actions">
-          <button type="button" className="secondary" onClick={close}>{t('Cancel', '取消')}</button>
+          <button type="button" className="secondary" onClick={cancel}>{t('Cancel', '取消')}</button>
           <button className="primary" disabled={!title.trim()} type="submit">
             {task ? <><Check size={16} />{t('Save changes', '保存修改')}</> :
               <><Plus size={16} />{t('Add to queue', '加入派工队列')}</>}

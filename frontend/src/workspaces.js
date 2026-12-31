@@ -61,6 +61,10 @@ function reduceSpace(state, action) {
 
 function reducer(store, action) {
   const { selected, spaces } = store
+  if (action.type === 'sync') {
+    const space = action.space
+    return { ...store, spaces: { ...spaces, [space.workspace.id]: space } }
+  }
   if (action.type === 'switch') return { ...store, selected: action.id }
   if (action.type === 'addWorkspace') {
     const added = blank(action.workspace, action.sources, store.models)
@@ -76,10 +80,28 @@ export function useWorkspaces(models) {
   const state = store.spaces[store.selected]
   const [failed, setFailed] = useState(false)
   useEffect(() => {
+    function receive(event) {
+      if (!event.key?.startsWith(prefix) || !event.newValue) return
+      try {
+        if (localStorage.getItem(event.key) !== event.newValue) return
+        const space = JSON.parse(event.newValue)
+        if (space?.workspace?.id && Array.isArray(space.tasks) && space.models?.length) {
+          dispatch({ type: 'sync', space })
+        }
+      } catch {
+        setFailed(true)
+      }
+    }
+    window.addEventListener('storage', receive)
+    return () => window.removeEventListener('storage', receive)
+  }, [])
+  useEffect(() => {
+    try { localStorage.setItem(activeKey, store.selected) } catch { setFailed(true) }
+  }, [store.selected])
+  useEffect(() => {
     if (store.unreadable) return
     try {
       localStorage.setItem(prefix + store.selected, JSON.stringify(state))
-      if (localStorage.getItem(activeKey) !== store.selected) localStorage.setItem(activeKey, store.selected)
       setFailed(false)
     } catch {
       setFailed(true)
