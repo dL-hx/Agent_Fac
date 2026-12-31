@@ -1,5 +1,5 @@
 import { useState, useEffect, useEffectEvent } from 'react'
-import { LayoutGrid, Users, Boxes, Clock3, CheckCheck, Activity, Settings2, Folder, ChevronsUpDown } from 'lucide-react'
+import { LayoutGrid, Users, Boxes, Clock3, CheckCheck, Activity, Settings2, Folder, ChevronsUpDown, ListChecks, Pencil } from 'lucide-react'
 import { ThemeSwitch } from './Theme'
 import { LanguageSwitch, useT } from './i18n'
 import { SpriteLibrary } from './Sprite'
@@ -8,7 +8,8 @@ import { crew, groupTasks } from './factory'
 import { useWorkspaces } from './workspaces'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { Models, starterModels } from './Models'
-import { NewTask, RunControls, TaskFlow } from './Workflow'
+import { RunControls, TaskFlow } from './Workflow'
+import { Tasks, TaskBrief, TaskEditor } from './Tasks'
 import { ActivityChart, ActivityPage, ActivityTicker } from './Activity'
 
 function showActivity() {
@@ -38,6 +39,7 @@ export function App() {
   }, [state.paused])
   const [route, setRoute] = useState(() => window.location.hash.slice(1))
   const pages = {
+    tasks: t('Tasks', '任务面板'),
     factory: t('Software factory'), activity: t('Activity log','活动记录'), models: t('Configuration','配置中心'),
   }
   const page = Object.hasOwn(pages, route) ? route : 'factory'
@@ -83,6 +85,7 @@ export function App() {
       </header>
       <nav className="rail">
         {navLink('factory', LayoutGrid)}
+        {navLink('tasks', ListChecks)}
         {navLink('activity', Activity)}
         <button className="icon-button" onClick={() => open({ crew: true })} title={t('Crew')} aria-label={t('Crew')}>
           <Users size={20} />
@@ -103,6 +106,7 @@ export function App() {
           {page !== 'models' && <RunControls state={state} dispatch={dispatch} open={open} />}
         </div>
         {page === 'models' && <Models state={state} dispatch={dispatch} />}
+        {page === 'tasks' && <Tasks state={state} open={open} />}
         {page === 'activity' && <ActivityPage state={state} open={open} />}
         {page === 'factory' && (
           <>
@@ -115,11 +119,23 @@ export function App() {
       </main>
       {failed && <p className="save-error" role="alert">{t('Browser storage unavailable. Changes are temporary.', '无法保存到浏览器，本次修改仅临时有效。')}</p>}
       {view?.spaces && <WorkspaceMenu state={state} spaces={spaces} dispatch={dispatch} close={close} />}
-      {view?.create && <NewTask state={state} dispatch={dispatch} open={open} close={close} />}
+      {(view?.create || view?.edit) && (
+        <TaskEditor key={view.edit ?? 'new'} state={state} task={state.tasks.find(item => item.id === view.edit)}
+          dispatch={dispatch} open={open} close={close} />
+      )}
       {view?.crew && <CrewList state={state} open={open} close={close} />}
       {(view?.agent != null || view?.task != null) && (
         <Details state={state} view={view} open={open} close={close}
-          actions={task => <TaskFlow task={task} dispatch={dispatch} close={close} />} />
+          actions={task => <>
+            {task.phase !== 'done' && (
+              <button className="secondary edit-button" onClick={() => open({ edit: task.id })}>
+                <Pencil size={14} />{t('Edit task','编辑任务')}
+              </button>
+            )}
+            <TaskFlow task={task} dispatch={dispatch} close={close}>
+              <TaskBrief task={task} state={state} />
+            </TaskFlow>
+          </>} />
       )}
     </div>
   )

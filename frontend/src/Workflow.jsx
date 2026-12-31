@@ -1,7 +1,5 @@
-import { useState } from 'react'
 import { Check, Pause, Play, Undo2, ChevronsRight, Plus, CircleCheck, Circle } from 'lucide-react'
-import { Drawer } from './Board'
-import { phases, categories } from './factory'
+import { phases } from './factory'
 import { useT } from './i18n'
 import './workflow.css'
 
@@ -33,38 +31,7 @@ export function RunControls({ state, dispatch, open }) {
   )
 }
 
-export function NewTask({ state, dispatch, open, close }) {
-  const t = useT()
-  const [title, setTitle] = useState('')
-  function submit(e) {
-    e.preventDefault()
-    if (!title.trim()) return
-    const data = new FormData(e.currentTarget)
-    dispatch({ type: 'create', title, source: data.get('source'), category: data.get('category'), now: Date.now() })
-    open({ task: state.nextTaskId })
-  }
-  return (
-    <Drawer title={t('New task', '新建任务')} close={close}>
-      <form className="new-task" onSubmit={submit}>
-        <label>{t('Task title', '任务标题')}
-          <input required maxLength={80} value={title} onChange={e => setTitle(e.target.value)}
-            placeholder={t('Add a dark mode toggle', '为工作区添加深色模式开关')} />
-        </label>
-        <label>{t('Source', '任务来源')}
-          <select name="source">{state.sources.map(source => <option key={source}>{source}</option>)}</select>
-        </label>
-        <label>{t('Type', '任务类型')}
-          <select name="category">{Object.keys(categories).map(type => <option value={type} key={type}>{t(type)}</option>)}</select>
-        </label>
-        <button className="primary" type="submit" disabled={!title.trim()}>
-          <Plus size={16} />{t('Add to queue', '加入派工队列')}
-        </button>
-      </form>
-    </Drawer>
-  )
-}
-
-export function TaskFlow({ task, dispatch, close }) {
+export function TaskFlow({ task, dispatch, close, children }) {
   const t = useT()
   const steps = Object.keys(phases)
   const current = steps.indexOf(task.phase)
@@ -80,6 +47,7 @@ export function TaskFlow({ task, dispatch, close }) {
           <button className="primary" onClick={() => decide('approve')}><Check size={16} />{t('Approve','审核通过')}</button>
         </div>
       )}
+      {children}
       <ol className="steps">
         {steps.map((phase, i) => (
           <li key={phase} aria-current={current === i ? 'step' : undefined}>
