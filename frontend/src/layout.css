@@ -1,0 +1,64 @@
+.factory {
+  --gap: clamp(8px, .8vw, 14px);
+  --gutter: clamp(12px, 1.25vw, 24px);
+  --rail: 56px;
+  --bar: 50px;
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-rows: var(--bar) minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  min-height: 650px;
+}
+.topbar, .brand, .controls, .rail, .board-heading { display: flex; align-items: center; }
+.topbar {
+  justify-content: space-between;
+  grid-column: 1 / -1;
+  padding: 0 var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+.brand { gap: 10px; font-size: 19px; font-weight: 650; letter-spacing: -.6px; }
+.controls { gap: 10px; }
+.clock { font-size: 16px; font-weight: 600; line-height: 1; }
+.rail {
+  flex-direction: column;
+  gap: 9px;
+  padding: 16px 0;
+  border-right: 1px solid var(--line);
+}
+.rail .icon-button { width: 38px; height: 38px; border-radius: 10px; }
+:root[data-theme="light"] .rail .icon-button:is(.current, :hover) { background: var(--raised); }
+main {
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 var(--gutter) var(--gutter);
+}
+.board-heading { min-height: clamp(76px, 9.5vh, 100px); justify-content: space-between; gap: 10px; }
+.workspace {
+  display: grid;
+  gap: var(--gap);
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(268px, 1.46fr) repeat(4, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+}
+.panel { min-width: 0; min-height: 0; background: var(--panel); border-radius: 13px; padding: 14px; }
+@media (max-width: 1130px) {
+  .factory { --rail: 48px; }
+  .workspace { grid-template-columns: 245px repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 1000px) {
+  .factory { height: auto; min-height: 100dvh; }
+  .workspace { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; }
+  .workspace > :first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  .factory { display: flex; flex-direction: column; }
+  .topbar { min-height: var(--bar); }
+  .rail { flex-direction: row; padding: 4px var(--gutter); border: 0; }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .brand { font-size: 17px; gap: 6px; }
+  .brand img { width: 25px; height: 25px; }
+}
