@@ -11,6 +11,8 @@ import { Models, starterModels } from './Models'
 import { RunControls, TaskFlow } from './Workflow'
 import { Tasks, TaskBrief, TaskEditor } from './Tasks'
 import { ActivityChart, ActivityPage, ActivityTicker } from './Activity'
+import { GitCommitHorizontal } from 'lucide-react'
+import { Commits } from './Commits.jsx'
 
 function showActivity() {
   window.location.hash = 'activity'
@@ -40,6 +42,7 @@ export function App() {
   const [route, setRoute] = useState(() => window.location.hash.slice(1))
   const pages = {
     tasks: t('Tasks', '任务面板'),
+    commits: t('Git commits', 'Git 提交管理'),
     factory: t('Software factory'), activity: t('Activity log','活动记录'), models: t('Configuration','配置中心'),
   }
   const page = Object.hasOwn(pages, route) ? route : 'factory'
@@ -86,6 +89,7 @@ export function App() {
       <nav className="rail">
         {navLink('factory', LayoutGrid)}
         {navLink('tasks', ListChecks)}
+        {navLink('commits', GitCommitHorizontal)}
         {navLink('activity', Activity)}
         <button className="icon-button" onClick={() => open({ crew: true })} title={t('Crew')} aria-label={t('Crew')}>
           <Users size={20} />
@@ -96,16 +100,20 @@ export function App() {
         <div className="board-heading">
           <div>
             <h1>{pages[page]}</h1>
-            <div className="metadata">
+            {page === 'commits' ? <div className="metadata">
+              <span>GitHub · {t('Local demo only', '仅本地演示')}</span>
+              <span className="mock-badge">{t('No remote changes', '不会写入远程仓库')}</span>
+            </div> : <div className="metadata">
               <span><Users size={14} />{crew.length} {t('agents')}</span>
               <span className="source-count"><Boxes size={14} />{state.sources.length} {t('sources')}</span>
               <span><Clock3 size={14} />{state.paused ? t('Paused','已暂停') : t('On a schedule')}</span>
               <span className="mock-badge">{t('Simulation', '模拟运行')}</span>
-            </div>
+            </div>}
           </div>
-          {page !== 'models' && <RunControls state={state} dispatch={dispatch} open={open} />}
+          {page !== 'models' && page !== 'commits' && <RunControls state={state} dispatch={dispatch} open={open} />}
         </div>
         {page === 'models' && <Models state={state} dispatch={dispatch} />}
+        {page === 'commits' && <Commits state={state} dispatch={dispatch} />}
         {page === 'tasks' && <Tasks state={state} open={open} />}
         {page === 'activity' && <ActivityPage state={state} open={open} />}
         {page === 'factory' && (

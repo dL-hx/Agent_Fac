@@ -41,6 +41,8 @@ function withDemo(spaces, selected, models) {
 
 function reduceSpace(state, action) {
   switch (action.type) {
+    case 'saveRepo':
+      return { ...state, repos: { ...state.repos, [action.project]: action.repo } }
     case 'configure':
       return { ...state, workspace: action.workspace, sources: action.sources }
     case 'saveModel': {
