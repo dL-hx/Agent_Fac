@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, MessageSquare, Search } from 'lucide-react'
+import { ChevronDown, MessageSquare, Search, Sun, Moon } from 'lucide-react'
 import { ActivityRail } from './components/ActivityRail'
 import { CommandModal } from './components/CommandModal'
 import { FactoryMap } from './components/FactoryMap'
@@ -9,11 +9,14 @@ import { CrewPage } from './pages/CrewPage'
 import { ProofsPage } from './pages/ProofsPage'
 import { RepositoriesPage } from './pages/RepositoriesPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { OneBotPage } from './pages/OneBotPage'
 import { apiFetch } from './lib/api'
 import './task-execution.css'
+import './factory-workspace.css'
+import './auto-execute.css'
 
 const emptyState = { working: 0, waiting: 0, approved: 0, merged: 0, cards_moved: 0, worker_enabled: false, subtitle: 'Software factory · loading service state', lanes: [] }
-const routes = ['factory', 'activity', 'proofs', 'repositories', 'crew', 'settings']
+const routes = ['factory', 'onebot', 'activity', 'proofs', 'repositories', 'crew', 'settings']
 
 function routeFromPath() {
   const value = window.location.pathname.split('/')[1]
@@ -21,16 +24,20 @@ function routeFromPath() {
 }
 
 function routeLabel(route, tr) {
-  const labels = { factory: ['软件工厂', 'Software factory'], activity: ['活动流', 'Activity'], proofs: ['验证证据', 'Proofs'], repositories: ['代码仓库', 'Repositories'], crew: ['AI 员工', 'Crew'], settings: ['设置', 'Settings'] }
+  const labels = { factory: ['软件工厂', 'Software factory'], onebot: ['OneBot 面板', 'OneBot panel'], activity: ['活动流', 'Activity'], proofs: ['验证证据', 'Proofs'], repositories: ['代码仓库', 'Repositories'], crew: ['AI 员工', 'Crew'], settings: ['设置', 'Settings'] }
   return tr(...labels[route])
 }
 
 export default function App() {
   const [lang, setLang] = useState('zh')
+  const [theme, setTheme] = useState(() => {
+    try { return localStorage.getItem('openbot-theme') || 'light' } catch { return 'light' }
+  })
   const [route, setRoute] = useState(routeFromPath)
   const [showCommand, setShowCommand] = useState(false)
   const [command, setCommand] = useState('')
   const [commandStatus, setCommandStatus] = useState('idle')
+  const [autoExecute, setAutoExecute] = useState(true)
   const [factoryState, setFactoryState] = useState(null)
   const [activity, setActivity] = useState([])
   const [workerStatus, setWorkerStatus] = useState(null)
@@ -38,6 +45,10 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('')
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const tr = (zh, en) => lang === 'zh' ? zh : en
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try { localStorage.setItem('openbot-theme', theme) } catch {}
+  }, [theme])
   const state = factoryState || emptyState
 
   function showResult(message) {
@@ -71,7 +82,7 @@ export default function App() {
     if (!submittedCommand) return
     setCommandStatus('loading')
     try {
-      const result = await apiFetch('/api/command', { method: 'POST', body: JSON.stringify({ command: submittedCommand }) })
+      const result = await apiFetch('/api/command', { method: 'POST', body: JSON.stringify({ command: submittedCommand, context: { auto_execute: autoExecute } }) })
       if (result.state) setFactoryState(result.state)
       showResult(result.message || tr('任务已创建。', 'Tasks created.'))
       await refresh()
@@ -105,17 +116,17 @@ export default function App() {
       await refresh()
     } catch (error) { showResult(error.message) }
   }
-  const content = route === 'activity' ? <ActivityPage tr={tr} /> : route === 'proofs' ? <ProofsPage tr={tr} /> : route === 'repositories' ? <RepositoriesPage tr={tr} /> : route === 'crew' ? <CrewPage tr={tr} workerStatus={workerStatus} /> : route === 'settings' ? <SettingsPage tr={tr} workerStatus={workerStatus} /> : <FactoryMap state={state} searchQuery={searchQuery} openCommand={() => setShowCommand(true)} onAdvanceTask={advanceTask} onWorkspaceTask={workspaceTask} onReview={reviewTask} tr={tr} />
+  const content = route === 'onebot' ? <OneBotPage tr={tr} /> : route === 'activity' ? <ActivityPage tr={tr} /> : route === 'proofs' ? <ProofsPage tr={tr} /> : route === 'repositories' ? <RepositoriesPage tr={tr} /> : route === 'crew' ? <CrewPage tr={tr} workerStatus={workerStatus} /> : route === 'settings' ? <SettingsPage tr={tr} workerStatus={workerStatus} /> : <FactoryMap state={state} searchQuery={searchQuery} openCommand={() => setShowCommand(true)} onAdvanceTask={advanceTask} onWorkspaceTask={workspaceTask} onReview={reviewTask} onRefresh={refresh} tr={tr} />
   const rail = useMemo(() => <ActivityRail activity={activity} state={state} setActiveView={navigate} openCommand={() => setShowCommand(true)} tr={tr} />, [activity, state, route, lang])
-  return <div className="app-shell">
+  return <div className="app-shell" data-theme={theme}>
     <Sidebar route={route} onNavigate={navigate} tr={tr} />
     <main className="main-content">
-      <header className="topbar"><div className="product-header"><span className="window-dots"><i /><i /><i /></span><div className="product-name">OpenBOT</div><span className="product-url">openbot.run</span></div><div className="top-actions"><label className="search"><Search size={14} /><input aria-label={tr('搜索任务', 'Search tasks')} value={searchQuery} onChange={event => setSearchQuery(event.target.value)} placeholder={tr('搜索', 'Search')} /><kbd>⌘K</kbd></label><button className="language-toggle" onClick={() => setLang(value => value === 'zh' ? 'en' : 'zh')}><span className={lang === 'zh' ? 'selected' : ''}>中</span><span>/</span><span className={lang === 'en' ? 'selected' : ''}>EN</span></button><button className="icon-button" aria-label={tr('查看活动', 'View activity')} onClick={() => navigate('activity')}><MessageSquare size={16} /></button><div className="user-menu"><button className="user-button" onClick={() => setUserMenuOpen(value => !value)}><span className="user-avatar">LT</span><ChevronDown size={14} /></button>{userMenuOpen && <div className="user-popover"><button onClick={() => navigate('settings')}>{tr('账户设置', 'Account settings')}</button></div>}</div></div></header>
+      <header className="topbar"><div className="product-header"><span className="window-dots"><i /><i /><i /></span><div className="product-name">OpenBOT</div><span className="product-url">openbot.run</span></div><div className="top-actions"><label className="search"><Search size={14} /><input aria-label={tr('搜索任务', 'Search tasks')} value={searchQuery} onChange={event => setSearchQuery(event.target.value)} placeholder={tr('搜索', 'Search')} /><kbd>⌘K</kbd></label><button className="theme-toggle" type="button" aria-label={theme === 'light' ? tr('切换到黑色主体', 'Switch to dark theme') : tr('切换到白色主题', 'Switch to light theme')} aria-pressed={theme === 'dark'} onClick={() => setTheme(value => value === 'light' ? 'dark' : 'light')}><span className="theme-toggle-icon">{theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}</span><span>{theme === 'light' ? tr('黑色主体', 'Dark') : tr('白色主题', 'Light')}</span></button><button className="language-toggle" onClick={() => setLang(value => value === 'zh' ? 'en' : 'zh')}><span className={lang === 'zh' ? 'selected' : ''}>中</span><span>/</span><span className={lang === 'en' ? 'selected' : ''}>EN</span></button><button className="icon-button" aria-label={tr('查看活动', 'View activity')} onClick={() => navigate('activity')}><MessageSquare size={16} /></button><div className="user-menu"><button className="user-button" onClick={() => setUserMenuOpen(value => !value)}><span className="user-avatar">LT</span><ChevronDown size={14} /></button>{userMenuOpen && <div className="user-popover"><button onClick={() => navigate('settings')}>{tr('账户设置', 'Account settings')}</button></div>}</div></div></header>
       <div className="factory-toolbar"><div className="toolbar-tabs"><button className="toolbar-tab active">{routeLabel(route, tr)}</button></div><div className="toolbar-meta"><span>{workerStatus?.workspace_ok ? tr('工作区已连接', 'Workspace connected') : tr('本地模式', 'Local mode')}</span><span>·</span><span>{workerStatus?.enabled ? tr('Worker 已启用', 'Worker enabled') : tr('手动运行', 'Manual mode')}</span></div></div>
       {content}
     </main>
     {route === 'factory' && rail}
-    {showCommand && <CommandModal command={command} setCommand={setCommand} onClose={() => setShowCommand(false)} onSubmit={submitCommand} status={commandStatus} tr={tr} />}
+    {showCommand && <CommandModal command={command} setCommand={setCommand} autoExecute={autoExecute} setAutoExecute={setAutoExecute} onClose={() => setShowCommand(false)} onSubmit={submitCommand} status={commandStatus} workerEnabled={workerStatus?.enabled} tr={tr} />}
     {notice && <div className="toast"><span className="toast-mark">✓</span>{notice}</div>}
   </div>
 }
