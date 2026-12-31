@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Activity, CheckCircle2, Clock3, Command, Filter, GitPullRequest, LayoutGrid, List, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react'
+import { Activity, CheckCircle2, Clock3, Command, Filter, GitPullRequest, LayoutGrid, List, Pause, Play, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react'
 import { Metric } from './Metric'
+import { AgentCollabVideo } from './AgentCollabVideo'
 import { TaskDetailDrawer } from './TaskDetailDrawer'
 import { TaskLane, normaliseTask } from './TaskLane'
 
@@ -11,6 +12,7 @@ export function FactoryMap({ state, searchQuery, openCommand, onAdvanceTask, onW
   const [laneFilter, setLaneFilter] = useState('all')
   const [sort, setSort] = useState('default')
   const [selectedTask, setSelectedTask] = useState(null)
+  const [demoPlaying, setDemoPlaying] = useState(true)
 
   const lanes = useMemo(() => {
     const source = Array.isArray(state.lanes) ? state.lanes : []
@@ -35,6 +37,8 @@ export function FactoryMap({ state, searchQuery, openCommand, onAdvanceTask, onW
 
   return <>
     <section className="hero-row factory-hero"><div><div className="eyebrow"><span className={`status-dot ${state.worker_enabled ? 'running' : 'stopped'}`} />{state.worker_enabled ? tr('WORKER 已启用', 'WORKER ENABLED') : tr('手动模式', 'MANUAL MODE')}<span className="eyebrow-divider" />{tr('实时看板', 'LIVE BOARD')}</div><h1>OpenBOT<span className="slash"> / </span><span>{tr('软件工厂', 'software factory')}</span></h1><p className="subtitle">{state.subtitle || tr('从需求到发货的可验证执行闭环', 'A verifiable loop from request to release')}</p></div><div className="hero-actions"><button className="outline-button" onClick={onRefresh}><RefreshCw size={14} />{tr('刷新', 'Refresh')}</button><button className="primary-button" onClick={openCommand}><Command size={15} />{tr('提交任务', 'Submit work')}</button></div></section>
+
+    <section className="factory-live-demo"><div className="factory-live-demo-actions"><span><span className="live-dot" />{tr('多 Agent 动态协作', 'MULTI-AGENT LIVE LOOP')}</span><button className="outline-button" onClick={() => setDemoPlaying(value => !value)} aria-pressed={demoPlaying}>{demoPlaying ? <Pause size={13} /> : <Play size={13} />}{demoPlaying ? tr('暂停演示', 'Pause demo') : tr('播放演示', 'Play demo')}</button></div><AgentCollabVideo compact title={tr('AI 员工协作演示', 'AI agent collaboration')} playing={demoPlaying} /></section>
 
     <section className="metric-strip factory-metrics">
       <Metric label={tr('已发货', 'Shipped')} value={state.merged ?? completed} trend={tr('已合并交付', 'released')} icon={<GitPullRequest size={16} />} />
