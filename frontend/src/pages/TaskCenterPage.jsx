@@ -28,7 +28,7 @@ export function TaskCenterPage({ state, searchQuery, onAdvanceTask, onWorkspaceT
       <div><CheckCircle2 size={18} /><strong>{tasks.filter(task => task.lane === 'Shipped').length}</strong><span>{tr('已发布', 'Released')}</span></div>
     </div>
     <div className="task-center-toolbar">
-      <div className="task-center-view-toggle" role="tablist" aria-label={tr('任务范围', 'Task scope')}><button role="tab" aria-selected={viewMode === 'team'} className={viewMode === 'team' ? 'active' : ''} onClick={() => setViewMode('team')}>{tr('团队任务', 'Team work')}</button><button role="tab" aria-selected={viewMode === 'mine'} className={viewMode === 'mine' ? 'active' : ''} onClick={() => setViewMode('mine')}>{tr('我的任务', 'My work')}</button></div>
+      <div className="task-center-view-toggle" role="tablist" aria-label={tr('任务范围', 'Task scope')}><button role="tab" aria-selected={viewMode === 'team'} className={viewMode === 'team' ? 'active' : ''} onClick={() => setViewMode('team')}>{tr('当前工作空间', 'Workspace')}</button><button role="tab" aria-selected={viewMode === 'mine'} className={viewMode === 'mine' ? 'active' : ''} onClick={() => setViewMode('mine')}>{tr('待我处理', 'Needs me')}</button></div>
       <div className="task-center-tabs" role="tablist" aria-label={tr('任务状态筛选', 'Task status filter')}>
         {Object.keys(labels).map(key => <button key={key} role="tab" aria-selected={filter === key} className={filter === key ? 'active' : ''} onClick={() => setFilter(key)}>{tr(...labels[key])}<em>{key === 'all' ? tasks.length : tasks.filter(task => task.lane === key).length}</em></button>)}
       </div>
