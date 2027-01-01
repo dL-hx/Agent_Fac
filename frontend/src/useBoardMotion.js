@@ -7,7 +7,7 @@ const ease = 'cubic-bezier(.22,.75,.24,1)'
 // transition between code, fix and test must never restart a jump.
 export function useSpriteJumps(rootRef, tasks, paused) {
   const last = useRef(null)
-  const working = tasks.filter(task => ['code', 'fix', 'test'].includes(task.phase))
+  const working = tasks.filter(task => ['code', 'fix', 'test', 'accept'].includes(task.phase))
     .map(task => task.agent).sort((a, b) => a - b).join(',')
   const flights = useRef(new Map())
   useLayoutEffect(() => {

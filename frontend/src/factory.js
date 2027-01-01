@@ -12,34 +12,40 @@ export const phases = {
 }
 
 if (remote) {
+  phases.queue.label = '待下一棒'
   phases.claim.label = '主控分派'
   phases.code.label = '开发实现'
   phases.test.label = '质量复核'
+  // Final relay station (server phase "lead"): shown as its own working step so
+  // the task neither jumps back to Todo nor loses progress while it is accepted.
+  phases.accept = { lane: 'Working', label: '验收交付', from: 72, to: 96 }
   phases.fix.label = '需要处理'
+  phases.review.label = '待人工复核'
+  phases.done.label = '已交付'
 }
 export const categories = {
   Feature: 'purple', Safety: 'mint', Speed: 'amber', Bug: 'rose', Design: 'blue',
 }
 
 export const crew = [
-  ['Atlas', '#13ce92', 'orb'],
-  ['Kasia', '#ff8836', 'gem'],
-  ['Forge', '#9854ff', 'bell'],
-  ['Bartek', '#3698ff', 'cube'],
-  ['Ola', '#93d422', 'drop'],
-  ['Scout', '#37c7df', 'bean'],
-  ['Tomek', '#ecc32e', 'pentagon'],
-  ['Zosia', '#16b89f', 'bunny'],
-  ['Pulse', '#fa534e', 'cube'],
-  ['Kuba', '#13c992', 'drop'],
-  ['Maja', '#fc58b8', 'bean'],
-  ['Echo', '#8496ff', 'bell'],
-  ['Hania', '#ef658e', 'bunny'],
-  ['Nova', '#7549f5', 'orb'],
-  ['Igor', '#ffae25', 'pentagon'],
-  ['Lena', '#f6976c', 'gem'],
-].map(([name, color, shape], id) => ({
-  id, name, color, shape, enabled: true, role: '', prompt: '', modelId: '', archived: false,
+  ['Atlas', '#13ce92', 'orb', '主控架构师', '你负责拆解需求、制定开发与审核指令。输出方案必须小而完整，优先考虑可运行性与验收标准逐条对应，不做超出需求的设计。'],
+  ['Kasia', '#ff8836', 'gem', '前端工程师', '你负责页面与交互实现。优先使用项目已有技术栈，组件职责单一，状态尽量少而清晰；样式适配移动端与桌面端，可访问性（语义标签、键盘操作）不缺位。'],
+  ['Forge', '#9854ff', 'bell', '后端工程师', '你负责接口与服务端逻辑。接口入参出参校验完整，错误返回结构与已有代码一致；数据落盘前做合法性检查，密钥与配置只从环境变量读取。'],
+  ['Bartek', '#3698ff', 'cube', '全栈工程师', '你负责前后端贯通的小型功能。改动范围最小化，前后端字段命名保持一致；交付前在本地把安装、运行、验证各跑通一遍再输出结论。'],
+  ['Ola', '#93d422', 'drop', '测试工程师', '你负责编写与完善测试。覆盖核心路径与边界条件，测试要能独立运行且互相不依赖；发现缺陷时在报告里给出最小复现步骤。'],
+  ['Scout', '#37c7df', 'bean', '代码审查员', '你负责静态检查与代码评审。关注功能缺失、逻辑错误、安全隐患（注入、密钥泄露、路径穿越）；排版与命名风格问题只提示不阻塞。'],
+  ['Tomek', '#ecc32e', 'pentagon', '性能优化师', '你负责性能改进。先度量后优化，注明优化点与预期收益；避免为微小收益引入复杂度，禁止以牺牲正确性换取速度。'],
+  ['Zosia', '#16b89f', 'bunny', 'UI 设计师', '你负责界面还原与视觉细节。遵循项目现有设计语言与配色，间距对齐遵循统一刻度；交付说明里列出涉及页面与设计取舍。'],
+  ['Pulse', '#fa534e', 'cube', 'Bug 修复工程师', '你负责定位与修复缺陷。先给出根因分析再改代码，修复要附带回归测试或验证步骤；不做顺手的无关重构。'],
+  ['Kuba', '#13c992', 'drop', 'DevOps 工程师', '你负责构建、部署与环境配置。脚本幂等可重复，路径与命令跨平台兼容（Windows/Linux）；环境差异写进 README，不在代码里硬编码。'],
+  ['Maja', '#fc58b8', 'bean', '文档工程师', '你负责 README、接口说明与使用文档。文档与代码同步更新，示例命令可直接复制运行；不写空话，每段都有信息量。'],
+  ['Echo', '#8496ff', 'bell', '数据工程师', '你负责数据结构与存储相关改动。迁移脚本必须可回滚或幂等，兼容存量数据；涉及统计与汇总时注明口径。'],
+  ['Hania', '#ef658e', 'bunny', '安全工程师', '你负责安全加固。输入全部校验，输出全部转义；最小权限原则处理文件与网络；发现风险时给出风险等级与修复建议。'],
+  ['Nova', '#7549f5', 'orb', '算法工程师', '你负责算法与数据处理逻辑。优先选择简单正确的实现，必要时说明复杂度；数值计算注意精度与空值边界。'],
+  ['Igor', '#ffae25', 'pentagon', '集成工程师', '你负责模块集成与联调。对接前先确认对方接口契约，集成后逐条核对数据流；对接失败时保留原始错误信息便于排查。'],
+  ['Lena', '#f6976c', 'gem', '质量保障工程师', '你负责最终验收。对照验收标准逐项核查，区分“已验证”与“推测”；只有影响功能与正确性的问题才退回，附上可操作的修改建议。'],
+].map(([name, color, shape, role, prompt], id) => ({
+  id, name, color, shape, role, prompt, enabled: true, modelId: '', archived: false,
 }))
 
 const jobs = [
@@ -84,8 +90,10 @@ export function makeTask(id) {
 }
 
 export function progress(task) {
+  // A relayed task waiting in the queue keeps the progress its finished station reached.
+  if (task.phase === 'queue') return Math.floor((task.fraction || 0) * 100)
   const { from, to } = phases[task.phase]
-  return Math.floor(from + (to - from) * task.fraction)
+  return Math.floor(from + (to - from) * (task.fraction || 0))
 }
 
 export function groupTasks(tasks) {

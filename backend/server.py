@@ -1,9 +1,9 @@
 """OpenBOT local single-user service. Run one uvicorn process."""
-import asyncio, base64, binascii, contextlib, difflib, json, os, re, shutil, sqlite3, struct, sys, time, uuid
+import asyncio, base64, binascii, contextlib, difflib, json, os, re, shutil, sqlite3, struct, sys, threading, time, uuid
 import hashlib
 from collections import deque
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
@@ -40,15 +40,43 @@ if BASE != LOCAL:
       model=os.getenv("OPENBOT_MODEL","配置模型标识"),baseUrl=BASE,keyEnv=KEY if os.getenv(KEY) else ""))
 
 SHAPES = ("orb", "gem", "bell", "cube", "drop", "bean", "pentagon", "bunny")
+# Each employee gets a distinct role and system prompt so the crew works like a
+# real factory line instead of sixteen interchangeable generalists.
 DEFAULT_CREW = [
-    dict(id=i, name=name, color=color, shape=shape, enabled=True, role="", prompt="", modelId="", archived=False)
-    for i, (name, color, shape) in enumerate([
-        ("Atlas", "#13ce92", "orb"), ("Kasia", "#ff8836", "gem"), ("Forge", "#9854ff", "bell"),
-        ("Bartek", "#3698ff", "cube"), ("Ola", "#93d422", "drop"), ("Scout", "#37c7df", "bean"),
-        ("Tomek", "#ecc32e", "pentagon"), ("Zosia", "#16b89f", "bunny"), ("Pulse", "#fa534e", "cube"),
-        ("Kuba", "#13c992", "drop"), ("Maja", "#fc58b8", "bean"), ("Echo", "#8496ff", "bell"),
-        ("Hania", "#ef658e", "bunny"), ("Nova", "#7549f5", "orb"), ("Igor", "#ffae25", "pentagon"),
-        ("Lena", "#f6976c", "gem"),
+    dict(id=i, name=name, color=color, shape=shape, enabled=True, role=role, prompt=prompt, modelId="", archived=False)
+    for i, (name, color, shape, role, prompt) in enumerate([
+        ("Atlas", "#13ce92", "orb", "主控架构师",
+         "你负责拆解需求、制定开发与审核指令。输出方案必须小而完整，优先考虑可运行性与验收标准逐条对应，不做超出需求的设计。"),
+        ("Kasia", "#ff8836", "gem", "前端工程师",
+         "你负责页面与交互实现。优先使用项目已有技术栈，组件职责单一，状态尽量少而清晰；样式适配移动端与桌面端，可访问性（语义标签、键盘操作）不缺位。"),
+        ("Forge", "#9854ff", "bell", "后端工程师",
+         "你负责接口与服务端逻辑。接口入参出参校验完整，错误返回结构与已有代码一致；数据落盘前做合法性检查，密钥与配置只从环境变量读取。"),
+        ("Bartek", "#3698ff", "cube", "全栈工程师",
+         "你负责前后端贯通的小型功能。改动范围最小化，前后端字段命名保持一致；交付前在本地把安装、运行、验证各跑通一遍再输出结论。"),
+        ("Ola", "#93d422", "drop", "测试工程师",
+         "你负责编写与完善测试。覆盖核心路径与边界条件，测试要能独立运行且互相不依赖；发现缺陷时在报告里给出最小复现步骤。"),
+        ("Scout", "#37c7df", "bean", "代码审查员",
+         "你负责静态检查与代码评审。关注功能缺失、逻辑错误、安全隐患（注入、密钥泄露、路径穿越）；排版与命名风格问题只提示不阻塞。"),
+        ("Tomek", "#ecc32e", "pentagon", "性能优化师",
+         "你负责性能改进。先度量后优化，注明优化点与预期收益；避免为微小收益引入复杂度，禁止以牺牲正确性换取速度。"),
+        ("Zosia", "#16b89f", "bunny", "UI 设计师",
+         "你负责界面还原与视觉细节。遵循项目现有设计语言与配色，间距对齐遵循统一刻度；交付说明里列出涉及页面与设计取舍。"),
+        ("Pulse", "#fa534e", "cube", "Bug 修复工程师",
+         "你负责定位与修复缺陷。先给出根因分析再改代码，修复要附带回归测试或验证步骤；不做顺手的无关重构。"),
+        ("Kuba", "#13c992", "drop", "DevOps 工程师",
+         "你负责构建、部署与环境配置。脚本幂等可重复，路径与命令跨平台兼容（Windows/Linux）；环境差异写进 README，不在代码里硬编码。"),
+        ("Maja", "#fc58b8", "bean", "文档工程师",
+         "你负责 README、接口说明与使用文档。文档与代码同步更新，示例命令可直接复制运行；不写空话，每段都有信息量。"),
+        ("Echo", "#8496ff", "bell", "数据工程师",
+         "你负责数据结构与存储相关改动。迁移脚本必须可回滚或幂等，兼容存量数据；涉及统计与汇总时注明口径。"),
+        ("Hania", "#ef658e", "bunny", "安全工程师",
+         "你负责安全加固。输入全部校验，输出全部转义；最小权限原则处理文件与网络；发现风险时给出风险等级与修复建议。"),
+        ("Nova", "#7549f5", "orb", "算法工程师",
+         "你负责算法与数据处理逻辑。优先选择简单正确的实现，必要时说明复杂度；数值计算注意精度与空值边界。"),
+        ("Igor", "#ffae25", "pentagon", "集成工程师",
+         "你负责模块集成与联调。对接前先确认对方接口契约，集成后逐条核对数据流；对接失败时保留原始错误信息便于排查。"),
+        ("Lena", "#f6976c", "gem", "质量保障工程师",
+         "你负责最终验收。对照验收标准逐项核查，区分“已验证”与“推测”；只有影响功能与正确性的问题才退回，附上可操作的修改建议。"),
     ])
 ]
 
@@ -551,6 +579,15 @@ def ensure_crew(s):
     # Workspaces created before employee management had no roster and only three totals.
     if not isinstance(s.get("crew"),list) or not s["crew"]:
         s["crew"]=[dict(a) for a in DEFAULT_CREW]
+    # Employees seeded before role/prompt presets existed have both fields empty: give
+    # them their default job description. Anything the user already customised wins.
+    for a in s["crew"]:
+        if not isinstance(a,dict) or a.get("archived"):
+            continue
+        preset=next((p for p in DEFAULT_CREW if p["id"]==a.get("id") and p["name"]==a.get("name")),None)
+        if preset and not str(a.get("role") or "").strip() and not str(a.get("prompt") or "").strip():
+            a["role"]=preset["role"]
+            a["prompt"]=preset["prompt"]
     totals=s.get("totals") if isinstance(s.get("totals"),list) else []
     s["totals"]=list(totals[:len(s["crew"])])+[0]*max(0,len(s["crew"])-len(totals))
     return s["crew"]
@@ -621,11 +658,36 @@ def find(s,tid):
     require(task,"任务不存在",404)
     return task
 
+def loopback_endpoint(url):
+    """A plain HTTP server on this machine, e.g. Ollama, LM Studio or a local gateway."""
+    try:
+        parts=urlsplit(url)
+        return parts.scheme=="http" and parts.hostname in ("localhost","127.0.0.1","::1")
+    except ValueError:
+        return False
+
+def valid_base_url(url):
+    if not isinstance(url,str) or not 0<len(url)<=512:
+        return False
+    if not re.fullmatch(r"https?://(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\])(?::\d{1,5})?(?:/[\w./-]*)?",url):
+        return False
+    try:
+        parts=urlsplit(url)
+        return (parts.scheme in ("http","https") and bool(parts.hostname)
+            and parts.username is None and parts.password is None
+            and parts.query=="" and parts.fragment==""
+            and (parts.port is None or 1<=parts.port<=65535))
+    except ValueError:
+        return False
+
 def validate_model(m):
-    require(all(isinstance(m[k],str) and 0<len(m[k])<=200 for k in ("id","name","model","baseUrl","provider")))
-    require(re.fullmatch(r"https?://[A-Za-z0-9.\-:]+(?:/[\w./-]*)?",m["baseUrl"]),"请填写不含凭据的接口地址")
-    require(re.fullmatch(r"(?:[A-Z_][A-Z_0-9]{0,63})?",m["keyEnv"]),"只能填写环境变量名")
-    require(0<=m["temperature"]<=2 and isinstance(m["maxTokens"],int) and 1<=m["maxTokens"]<=1048576)
+    require(isinstance(m,dict),"模型配置格式错误")
+    require(all(isinstance(m.get(k),str) and 0<len(m[k])<=200 for k in ("id","name","model","provider")),"模型配置格式错误")
+    require(valid_base_url(m.get("baseUrl")),"请填写不含凭据、参数和锚点的 HTTP/HTTPS 接口地址")
+    require(isinstance(m.get("keyEnv"),str) and re.fullmatch(r"(?:[A-Z_][A-Z_0-9]{0,63})?",m["keyEnv"]),"只能填写环境变量名，留空表示不鉴权")
+    require(isinstance(m.get("temperature"),(int,float)) and not isinstance(m["temperature"],bool)
+        and 0<=m["temperature"]<=2 and isinstance(m.get("maxTokens"),int)
+        and not isinstance(m["maxTokens"],bool) and 1<=m["maxTokens"]<=1048576,"模型参数不合法")
 
 def validate_agent(a, crew, own_id=None):
     require(isinstance(a,dict),"员工信息格式错误")
@@ -653,8 +715,31 @@ def validate_agent(a, crew, own_id=None):
         "该员工名称已存在",409)
     return dict(name=name,role=role,prompt=prompt,color=color.lower(),shape=shape,enabled=enabled,modelId=model_id)
 
-def credential(m):
-    if m["baseUrl"]=="https://open.bigmodel.cn/api/paas/v4" and m["keyEnv"]=="ZHIPUAI_API_KEY":
+KNOWN_ENDPOINTS={"https://api.openai.com/v1":"OPENAI_API_KEY","https://api.deepseek.com/v1":"DEEPSEEK_API_KEY",
+    "https://dashscope.aliyuncs.com/compatible-mode/v1":"DASHSCOPE_API_KEY"}
+
+def env_credential(name):
+    name=name or ""
+    if not name:
+        return ""
+    if not os.getenv(name):
+        raise ValueError("请先在启动服务的环境中配置 "+name+"，然后重启服务。")
+    return os.environ[name]
+
+def endpoint_key(base_url,key_env):
+    """Resolve an optional server-side key variable for an allowed endpoint.
+
+    Loopback gateways need no key; an explicit keyEnv on them is still honoured.
+    Remote endpoints stay limited to the known providers and OPENBOT_BASE_URL.
+    """
+    key_env=key_env or ""
+    if loopback_endpoint(base_url):
+        return env_credential(key_env)
+    if base_url=="https://open.bigmodel.cn/api/paas/v4":
+        if not key_env:
+            return ""
+        if key_env!="ZHIPUAI_API_KEY":
+            raise ValueError("该接口的密钥环境变量应为 ZHIPUAI_API_KEY。")
         if os.getenv("ZHIPUAI_API_KEY"):
             return os.environ["ZHIPUAI_API_KEY"]
         try:
@@ -662,19 +747,23 @@ def credential(m):
             return win32crypt.CryptUnprotectData((DATA/"zhipu.dpapi").read_bytes(),None,None,None,1)[1].decode()
         except Exception:
             raise ValueError("请配置当前用户的智谱密钥 ZHIPUAI_API_KEY。") from None
-    if m["baseUrl"]==LOCAL and not m["keyEnv"]:
-        return ""
-    known={"https://api.openai.com/v1":"OPENAI_API_KEY","https://api.deepseek.com/v1":"DEEPSEEK_API_KEY",
-           "https://dashscope.aliyuncs.com/compatible-mode/v1":"DASHSCOPE_API_KEY"}
-    if m["baseUrl"] in known and m["keyEnv"]==known[m["baseUrl"]]:
-        if not os.getenv(m["keyEnv"]):
-            raise ValueError("请先在启动服务的环境中配置 "+m["keyEnv"]+"，然后重启服务。")
-        return os.environ[m["keyEnv"]]
-    if m["baseUrl"]!=BASE or not re.match(r"^https://|^http://(localhost|127\.0\.0\.1)(:|/)",BASE):
-        raise ValueError("该接口未获授权。请配置服务端 OPENBOT_BASE_URL。")
-    if m["keyEnv"] and (m["keyEnv"]!=KEY or not os.getenv(KEY)):
-        raise ValueError("模型密钥未配置或变量名与服务端不一致。")
-    return os.getenv(KEY,"") if m["keyEnv"] else ""
+    if base_url in KNOWN_ENDPOINTS:
+        if not key_env:
+            return ""
+        expected=KNOWN_ENDPOINTS[base_url]
+        if key_env!=expected:
+            raise ValueError("该接口的密钥环境变量应为 "+expected+"。")
+        return env_credential(key_env)
+    if base_url==BASE and valid_base_url(BASE) and (BASE.startswith("https://") or loopback_endpoint(BASE)):
+        if not key_env:
+            return ""
+        if key_env!=KEY:
+            raise ValueError("模型密钥变量名与服务端不一致。")
+        return env_credential(KEY)
+    raise ValueError("该接口未获授权。请使用本机回环地址或配置服务端 OPENBOT_BASE_URL。")
+
+def credential(m):
+    return endpoint_key(m["baseUrl"],m.get("keyEnv",""))
 
 def saved_github_token():
     try:
@@ -1013,7 +1102,7 @@ def command(s,a):
             require(model,"模型已移除，请重新选择")
             old_ids=attachment_ids(t)
             kept=set()
-            for k in ("error","agent","plan","artifact","files","baseline","checks","audit","summary","previous","feedback"):
+            for k in ("error","agent","stage","plan","artifact","files","baseline","checks","audit","summary","qaPassed","previous","feedback","workers"):
                 t.pop(k,None)
             if "attachments" in a or "images" in a:
                 # Existing ids stay untouched (and keep their original bytes); the whole
@@ -1051,7 +1140,7 @@ def command(s,a):
             if op in ("retry","rework"):
                 previous=json.dumps(t["files"],ensure_ascii=False) if t.get("files") else t.get("artifact","")
                 t.update(phase="queue",fraction=0,previous=previous,feedback=a.get("reason") or t.get("error") or t.get("audit",""))
-                for k in ("error","agent","plan","artifact","files","checks","audit","summary"):
+                for k in ("error","agent","stage","plan","artifact","files","checks","audit","summary","qaPassed","workers"):
                     t.pop(k,None)
                 event(s,t,"rework",True)
             else:
@@ -1157,12 +1246,69 @@ def update(sid,tid,version,**fields):
         save(s)
         return t["version"]
 
-async def run(sid,t,agent,model):
-    tid=t["id"]
+# The relay order; each station is executed by a different employee.
+STAGES=("plan","code","qa","lead")
+# Phase shown while a station runs. "accept" is a remote-only phase in the frontend
+# (Working lane, 72-96%) so the final station never drops back into the Todo column.
+STATION_PHASE={"plan":"claim","code":"code","qa":"test","lead":"accept"}
+# Progress floor reached once a station has finished, so the handoff never looks like a restart.
+STATION_FRACTION={"plan":.05,"code":.5,"qa":.72,"lead":.96}
+
+def stage_of(t):
+    """The station this task needs next, derived from what previous stations delivered."""
+    if not isinstance(t.get("plan"),dict):
+        return "plan"
+    if not t.get("files"):
+        return "code"
+    if "qaPassed" not in t:
+        return "qa"
+    return "lead"
+
+def claim(sid,t,agent,model):
+    # Claimed synchronously by the scheduler so other idle employees can be
+    # dispatched while this task is still running in the background.
+    # workers records every employee that already ran a station of this task,
+    # so the next station goes to someone else.
+    stage=stage_of(t)
+    # fraction starts at 0 so the visible progress equals the floor reached by the
+    # previous station (claim 0, code 5, test 72, accept 72) and never moves backwards.
+    return update(sid,t["id"],t["version"],phase=STATION_PHASE[stage],stage=stage,agent=agent["id"],
+        attempt=t["attempt"]+1,model=model,fraction=0,
+        workers=list(t.get("workers") or [])+[agent["id"]])
+
+def advance(sid,tid,version,data):
+    """Commit one station's result and hand the task back to the queue for the next employee."""
+    stage=data.get("stage")
+    if stage not in STAGES:
+        return version
+    fields={k:v for k,v in data.items() if k!="stage"}
+    final=bool(fields.pop("final",False))
+    passed=bool(fields.pop("passed",False))
+    with db:
+        s=load(sid)
+        t=find(s,tid)
+        if t["version"]!=version:
+            return None
+        t.update(fields)
+        if final:
+            # The last station decides whether the delivery goes to human review.
+            t["phase"]="review" if passed else "fix"
+            t["fraction"]=1 if passed else 0
+            if not passed:
+                t["error"]="审核未通过，请查看报告后重试"
+            event(s,t,t["phase"])
+        else:
+            # Back in line: release this employee, keep the results for the next station.
+            event(s,t,"queue")
+            t.pop("agent",None)
+            t["phase"]="queue"
+            t["fraction"]=STATION_FRACTION[stage]
+        save(s)
+        return t["version"]
+
+async def run(sid,tid,version,agent,model):
     aid=agent["id"]
-    v=update(sid,tid,t["version"],phase="claim",agent=aid,attempt=t["attempt"]+1,model=model)
-    if v is None:
-        return
+    v=version
     proc=None
     error="执行中断，请检查 CrewAI 环境"
     try:
@@ -1172,7 +1318,7 @@ async def run(sid,t,agent,model):
         if os.getenv("OPENBOT_TEST_TRACE"):
             env["OPENBOT_TEST_TRACE"]="1"
         proc=await asyncio.create_subprocess_exec(sys.executable,"-u",str(ROOT/"team.py"),
-            stdin=-1,stdout=-1,stderr=None if env.get("OPENBOT_TEST_TRACE") else asyncio.subprocess.DEVNULL,
+            stdin=-1,stdout=-1,stderr=-1 if env.get("OPENBOT_TEST_TRACE") else asyncio.subprocess.DEVNULL,
             env=env,cwd=DATA,limit=2000000)
         context=await asyncio.to_thread(project_context, load(sid))
         # Project the task visible at claim time (with its attachments), not the stale
@@ -1204,7 +1350,8 @@ async def run(sid,t,agent,model):
             ref["workspacePath"]=str(target) if copied else ""
             ref["workspaceRel"]="assets/"+name if copied else ""
             attachments.append(ref)
-        job=dict(t,model=model,agent=aid,attachments=attachments,
+        job=dict(claimed,model=model,agent=aid,attachments=attachments,
+            stage=claimed.get("stage") or "plan",
             employee=dict(name=agent["name"],role=agent.get("role",""),prompt=agent.get("prompt","")),
             project=context)
         proc.stdin.write(json.dumps(job).encode())
@@ -1239,15 +1386,11 @@ async def run(sid,t,agent,model):
                         extra=[b for b in bases if b["path"] not in known]
                         if extra:
                             data["baseline"]=baseline+extra
-                if data.pop("final",False):
-                    if data.pop("passed"):
-                        update(sid,tid,v,phase="review",**data)
-                    else:
-                        update(sid,tid,v,phase="fix",error="审核未通过，请查看报告后重试",**data)
-                    return
-                v=update(sid,tid,v,**data)
+                v=advance(sid,tid,v,data)
                 if v is None:
                     return
+                # One station per run: the scheduler hands the next one to another employee.
+                return
     except TimeoutError:
         error="执行超时，请重试"
     except ValueError as exc:
@@ -1262,7 +1405,9 @@ async def run(sid,t,agent,model):
     update(sid,tid,v,phase="fix",error=error)
 
 def next_assignment(s):
-    # One active task per employee; disabled, archived and busy employees cannot claim.
+    # One active station per employee; disabled, archived and busy employees cannot claim.
+    # A task whose previous station just finished is back in the queue with its
+    # next stage, and the employee who ran the previous station is skipped.
     queue=[t for t in s["tasks"] if t["phase"]=="queue"]
     if not queue or s["paused"]:
         return None
@@ -1271,7 +1416,14 @@ def next_assignment(s):
     if not idle:
         return None
     task=min(queue,key=lambda t:({"high":0,"low":2}.get(str(t["priority"]),1),t["id"]))
-    agent=min(idle,key=lambda a:(s["totals"][a["id"]],a["id"]))
+    used=set(task.get("workers") or [])
+    # Prefer someone who has not worked on this task yet; fall back to any idle employee
+    # so a small crew never stalls the relay.
+    candidates=[a for a in idle if a["id"] not in used] or idle
+    # Round-robin across the roster so successive stations (and tasks) rotate employees.
+    n=max(1,len(s["crew"]))
+    last=s.get("nextAgent",0)%n
+    agent=min(candidates,key=lambda a:((a["id"]-last)%n,s["totals"][a["id"]],a["id"]))
     if task.get("useAgentModel"):
         model=next((m for m in s["models"] if m["id"]==agent.get("modelId")),None)
         default=next((m for m in s["models"] if m["id"]==s.get("defaultModelId")),None)
@@ -1282,23 +1434,48 @@ def next_assignment(s):
         return None
     return task,agent,model
 
+async def guarded(sid,task,agent,model,version):
+    try:
+        await run(sid,task["id"],version,agent,model)
+    except Exception:
+        current=next((x for x in load(sid)["tasks"] if x["id"]==task["id"]),None)
+        if current and current["phase"] in ("claim","code","test","accept","queue"):
+            update(sid,current["id"],current["version"],phase="fix",agent=agent["id"],error="执行器异常，请重试")
+
 async def worker():
+    # Runs in flight across every workspace. They are independent subprocesses, so a
+    # freed employee can immediately claim the next station of any task.
+    running=set()
     while True:
+        dispatched=False
         for sid in ids():
             s=load(sid)
             if s.get("auto") and auto_approve(s):
                 save(s)
-                s=load(sid)
-            pick=next_assignment(s)
-            if pick:
+            # Dispatch every queued task to a different idle employee; each run
+            # proceeds in the background so several employees work in parallel.
+            while True:
+                pick=next_assignment(load(sid))
+                if not pick:
+                    break
                 task,agent,model=pick
-                try:
-                    await run(sid,task,agent,model)
-                except Exception:
-                    current=find(load(sid),task["id"])
-                    if current["phase"] in ("claim","code","test","queue"):
-                        update(sid,current["id"],current["version"],phase="fix",agent=agent["id"],error="执行器异常，请重试")
-        await asyncio.sleep(.45)
+                version=claim(sid,task,agent,model)
+                if version is None:
+                    continue
+                with db:
+                    s=load(sid)
+                    s["nextAgent"]=(agent["id"]+1)%max(1,len(s["crew"]))
+                    save(s)
+                job=asyncio.create_task(guarded(sid,task,agent,model,version))
+                running.add(job)
+                job.add_done_callback(running.discard)
+                dispatched=True
+        if running:
+            # Wake up as soon as any station finishes so its next hand-off starts at
+            # once, and still poll auto-approval at least every 0.45s.
+            await asyncio.wait(running,timeout=.45,return_when=asyncio.FIRST_COMPLETED)
+        elif not dispatched:
+            await asyncio.sleep(.45)
 
 @contextlib.asynccontextmanager
 async def lifespan(app):
@@ -1314,7 +1491,7 @@ async def lifespan(app):
                 with contextlib.suppress(OSError):
                     workspace_dir(s).mkdir(parents=True,exist_ok=True)
             for t in s["tasks"]:
-                if t["phase"] in ("claim","code","test"):
+                if t["phase"] in ("claim","code","test","accept"):
                     update(sid,t["id"],t["version"],phase="fix",error="上次运行中断，请确认后重试")
     job=asyncio.create_task(worker())
     app.state.worker=job
@@ -1338,6 +1515,57 @@ async def guard(req:Request,call_next):
     response.headers["Cache-Control"]="no-store"
     response.headers["X-Frame-Options"]="DENY"
     return response
+
+@app.get("/api/v1/models/discover")
+async def discover_models(baseUrl:str="",keyEnv:str=""):
+    """List model ids from an allowed OpenAI-compatible /models endpoint.
+
+    Loopback services are probed without a key unless keyEnv names a configured
+    server-side variable. Remote probing stays limited to the same allowlist
+    used for execution, so this endpoint cannot be used as an open SSRF proxy.
+    """
+    base=baseUrl.strip().rstrip("/")
+    require(valid_base_url(base),"请填写不含凭据、参数和锚点的 HTTP/HTTPS 接口地址")
+    key_name=keyEnv.strip()
+    require(re.fullmatch(r"(?:[A-Z_][A-Z_0-9]{0,63})?",key_name),"只能填写环境变量名，留空表示不鉴权")
+    try:
+        key=endpoint_key(base,key_name)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    headers={"Accept":"application/json"}
+    if key:
+        headers["Authorization"]="Bearer "+key
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(8.0,connect=3.0),follow_redirects=False,trust_env=False) as client:
+            response=await client.get(base+"/models",headers=headers)
+    except httpx.TimeoutException:
+        raise HTTPException(504,"获取模型列表超时，请确认本地 API 服务已启动后重试") from None
+    except httpx.HTTPError:
+        raise HTTPException(502,"无法连接模型服务，请检查接口地址以及服务是否已启动") from None
+    if response.status_code in (401,403):
+        raise HTTPException(422,f"模型服务拒绝访问（HTTP {response.status_code}），请检查 API Key 环境变量")
+    if response.status_code>=400:
+        hint="，请确认接口地址（通常以 /v1 结尾）" if response.status_code==404 else ""
+        raise HTTPException(502,f"模型服务返回 HTTP {response.status_code}{hint}")
+    try:
+        payload=response.json()
+    except ValueError:
+        raise HTTPException(502,"模型服务返回的不是有效 JSON") from None
+    raw=payload.get("data",payload.get("models")) if isinstance(payload,dict) else payload
+    models=[]
+    seen=set()
+    if isinstance(raw,list):
+        for item in raw:
+            name=item if isinstance(item,str) else item.get("id") or item.get("name") or item.get("model") if isinstance(item,dict) else None
+            if not isinstance(name,str):
+                continue
+            name=name.strip()
+            if name and len(name)<=200 and name not in seen:
+                seen.add(name)
+                models.append(name)
+                if len(models)>=500:
+                    break
+    return {"models":models}
 
 @app.get("/api/health")
 async def health():

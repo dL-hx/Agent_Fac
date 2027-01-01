@@ -223,7 +223,9 @@ class Images(unittest.TestCase):
         c,sid=self.c,self.sid
         with server.db:
             s=server.load(sid)
-            s["paused"]=False
+            # Drive the phases by hand below; keep the scheduler paused so the worker
+            # cannot claim the task between two manual transitions.
+            s["paused"]=True
             for t in s["tasks"]:
                 if t["phase"] not in ("queue","done"):
                     t["phase"]="done"
@@ -299,8 +301,8 @@ class Images(unittest.TestCase):
         orig=asyncio.create_subprocess_exec
         server.asyncio.create_subprocess_exec=fake_exec
         try:
-            # update() is version-checked; run() claims at the current version.
-            asyncio.run(server.run(sid,dict(snap),s["crew"][0],s["models"][0]))
+            # run() runs one relay station; the claim version is handed in by the scheduler.
+            asyncio.run(server.run(sid,snap["id"],snap["version"],s["crew"][0],s["models"][0]))
         finally:
             server.asyncio.create_subprocess_exec=orig
         # reset the claimed task to a clean done state for any later steps

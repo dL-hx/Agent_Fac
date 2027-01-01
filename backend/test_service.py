@@ -1,3 +1,4 @@
+
 """Integration test. Runs the real CrewAI runtime against loopback fixtures, no paid requests."""
 import json, os, shutil, tempfile, threading, time, unittest, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +25,18 @@ answers=[
 ]
 
 class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path=="/v1/models":
+            body=json.dumps({"object":"list","data":[{"id":"fixture-chat"},{"id":"fixture-alt"}]}).encode()
+            self.send_response(200)
+        else:
+            body=b'{"error":"not found"}'
+            self.send_response(404)
+        self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
         req=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         calls.append(json.dumps(req["messages"],ensure_ascii=False))
@@ -164,6 +177,95 @@ class Service(unittest.TestCase):
         for httpd in (fixture,gh_fixture):
             httpd.shutdown()
 
+    def test_default_prompts_and_legacy_backfill(self):
+        # Sixteen distinct job descriptions: every preset has its own role and prompt.
+        self.assertEqual(len(server.DEFAULT_CREW),16)
+        self.assertTrue(all(a["role"] and a["prompt"] for a in server.DEFAULT_CREW))
+        self.assertEqual(len({a["prompt"] for a in server.DEFAULT_CREW}),16)
+        self.assertEqual(len({a["role"] for a in server.DEFAULT_CREW}),16)
+        # A workspace saved before prompts existed had no role/prompt on its crew.
+        legacy=[dict(id=i,name=a["name"],color=a["color"],shape=a["shape"],enabled=True,role="",prompt="",modelId="",archived=False)
+                for i,a in enumerate(server.DEFAULT_CREW)]
+        legacy[0].update(role="总架构师",prompt="用户自定义提示词")
+        legacy[1]["name"]="改过名的员工"
+        body=dict(workspace=dict(id="legacy",name="旧工作区",description="",demo=False),sources=["proj"],
+                  models=[],defaultModelId="",crew=legacy,tasks=[],events=[],totals=[0]*16,
+                  paused=True,auto=False,speed=1,nextTaskId=1,cursor=0,api=True)
+        with server.db:
+            server.db.execute("INSERT OR REPLACE INTO spaces VALUES (?,?)",("legacy",json.dumps(body,ensure_ascii=False)))
+        try:
+            loaded=server.load("legacy")
+            crew=loaded["crew"]
+            # Untouched preset employees receive their default job description and prompt...
+            self.assertEqual(crew[2]["role"],next(a["role"] for a in server.DEFAULT_CREW if a["id"]==2))
+            self.assertEqual(crew[15]["prompt"],server.DEFAULT_CREW[15]["prompt"])
+            self.assertTrue(all(a["role"] and a["prompt"] for a in crew[2:]))
+            # ...while anything the user already customised or renamed is left alone.
+            self.assertEqual((crew[0]["role"],crew[0]["prompt"]),("总架构师","用户自定义提示词"))
+            self.assertEqual((crew[1]["name"],crew[1]["role"],crew[1]["prompt"]),("改过名的员工","",""))
+        finally:
+            with server.db:
+                server.db.execute("DELETE FROM spaces WHERE id=?",("legacy",))
+
+    def test_local_model_endpoint_credentials(self):
+        # A local OpenAI-compatible gateway added from the model centre needs no key.
+        local=dict(baseUrl="http://127.0.0.1:8787/v1",keyEnv="")
+        self.assertEqual(server.credential(local),"")
+        self.assertEqual(server.credential(dict(baseUrl="http://localhost:1234/v1",keyEnv="")),"")
+        # Loopback with an explicit key variable reads that variable, and fails clearly when it is missing.
+        os.environ["LOOPBACK_TEST_KEY"]="loop-key"
+        try:
+            self.assertEqual(server.credential(dict(baseUrl="http://127.0.0.1:8787/v1",keyEnv="LOOPBACK_TEST_KEY")),"loop-key")
+            with self.assertRaises(ValueError):
+                server.credential(dict(baseUrl="http://127.0.0.1:8787/v1",keyEnv="LOOPBACK_MISSING_KEY"))
+        finally:
+            os.environ.pop("LOOPBACK_TEST_KEY",None)
+        # Remote endpoints still require the server-level OPENBOT_BASE_URL, never arbitrary URLs.
+        with self.assertRaises(ValueError):
+            server.credential(dict(baseUrl="https://untrusted.example/v1",keyEnv=""))
+        # The server-configured endpoint keeps working (loopback fixture in tests).
+        self.assertEqual(server.credential(dict(baseUrl=os.environ["OPENBOT_BASE_URL"],keyEnv="")),"")
+
+    def test_model_discovery_and_local_model_without_key(self):
+        local=dict(id="local-gateway",name="本机 API",provider="Local API",model="fixture-chat",
+            baseUrl="http://127.0.0.1:8787/v1",keyEnv="",temperature=0.3,maxTokens=4096)
+        with TestClient(server.app,base_url=url) as c:
+            try:
+                res=send(c,{"type":"saveModel","model":local,"makeDefault":False})
+                self.assertEqual(res.status_code,200,res.text)
+                saved=next(m for m in snapshot(c)["models"] if m["id"]=="local-gateway")
+                self.assertEqual((saved["baseUrl"],saved["keyEnv"]),("http://127.0.0.1:8787/v1",""))
+                self.assertEqual(server.credential(saved),"")
+
+                # The configured OpenAI-compatible fixture lists its models through the proxy route.
+                got=c.get("/api/v1/models/discover",params={"baseUrl":os.environ["OPENBOT_BASE_URL"]})
+                self.assertEqual(got.status_code,200,got.text)
+                self.assertEqual(got.json(),{"models":["fixture-chat","fixture-alt"]})
+
+                # A loopback gateway needs no key, but an explicit missing key variable is reported.
+                no_key=c.get("/api/v1/models/discover",params={"baseUrl":os.environ["OPENBOT_BASE_URL"]})
+                self.assertEqual(no_key.status_code,200,no_key.text)
+                missing=c.get("/api/v1/models/discover",params={"baseUrl":os.environ["OPENBOT_BASE_URL"],"keyEnv":"MODEL_TEST_MISSING_KEY"})
+                self.assertEqual(missing.status_code,422)
+                self.assertIn("MODEL_TEST_MISSING_KEY",missing.json()["detail"])
+
+                # Bad URLs and arbitrary remote hosts never reach the network.
+                for params in (
+                    {"baseUrl":"http://127.0.0.1:8787/v1?target=other"},
+                    {"baseUrl":"file:///c:/windows/win.ini"},
+                    {"baseUrl":"https://untrusted.example/v1"},
+                    {"baseUrl":"http://127.0.0.1:8787/v1","keyEnv":"sk-not-a-variable"},
+                ):
+                    self.assertEqual(c.get("/api/v1/models/discover",params=params).status_code,422,params)
+                # Upstream failures are surfaced without crashing the settings page.
+                failed=c.get("/api/v1/models/discover",params={"baseUrl":os.environ["OPENBOT_BASE_URL"]+"/missing"})
+                self.assertEqual(failed.status_code,502,failed.text)
+                self.assertIn("404",failed.json()["detail"])
+                bad=dict(local,id="bad-url",baseUrl="http://127.0.0.1:8787/v1?x=1")
+                self.assertEqual(send(c,{"type":"saveModel","model":bad,"makeDefault":False}).status_code,422)
+            finally:
+                send(c,{"type":"removeModel","id":"local-gateway"})
+
     def test_agent_management(self):
         sid="agents"
         base=len(calls)
@@ -175,7 +277,8 @@ class Service(unittest.TestCase):
             s=get_space(c,sid)
             self.assertEqual([a["name"] for a in s["crew"]],DEFAULT_NAMES)
             self.assertEqual([a["id"] for a in s["crew"]],list(range(16)))
-            self.assertTrue(all(a["enabled"] and not a["archived"] and a["prompt"]=="" and a["modelId"]=="" for a in s["crew"]))
+            self.assertTrue(all(a["enabled"] and not a["archived"] and a["prompt"] and a["role"] and a["modelId"]=="" for a in s["crew"]))
+            self.assertEqual(len({a["role"] for a in s["crew"]}),16)
             self.assertEqual(s["totals"],[0]*16)
 
             valid=dict(name="  Ada  ",role=" 数据工程师 ",prompt=" 总是写测试 ",color="#ABCDEF",shape="bunny",enabled=True,modelId="nope")
@@ -212,8 +315,9 @@ class Service(unittest.TestCase):
             self.assertEqual(save_agent(c,sid,dict(ada,id=999,name="Ghost")).status_code,404)
             self.assertEqual(send_to(c,sid,{"type":"removeAgent","id":999}).status_code,404)
 
-            self.assertEqual(save_agent(c,sid,dict(s["crew"][0],name="atlas",role="架构师")).status_code,200)
-            self.assertEqual(get_space(c,sid)["crew"][0]["role"],"架构师")
+            self.assertEqual(save_agent(c,sid,dict(s["crew"][0],name="atlas",role="总架构师",prompt="全链路把关")).status_code,200)
+            self.assertEqual(get_space(c,sid)["crew"][0]["role"],"总架构师")
+            self.assertEqual(get_space(c,sid)["crew"][0]["prompt"],"全链路把关")
             removed=send_to(c,sid,{"type":"removeAgent","id":16})
             self.assertEqual(removed.status_code,200,removed.text)
             archived=get_space(c,sid)["crew"][16]
@@ -251,7 +355,9 @@ class Service(unittest.TestCase):
             self.assertFalse(t1.get("error"))
             self.assertEqual(t1["agent"],17)
             self.assertIs(t1["useAgentModel"],True)
-            self.assertEqual(t1["attempt"],1)
+            # Four relay stations, each one claim: the only enabled employee runs them all.
+            self.assertEqual(t1["attempt"],4)
+            self.assertEqual(t1["workers"],[17]*4)
             self.assertEqual(t1["model"]["id"],"fixture-alt")
             self.assertEqual(len(calls)-base,4)
             for message in calls[base:base+4]:
@@ -413,7 +519,9 @@ class Service(unittest.TestCase):
             t=ready(c)
             self.assertEqual(len(calls)-base,4)
             self.assertEqual(t["phase"],"review")
-            self.assertEqual(t["agent"],0)
+            # The four stations are relayed to four different employees in order.
+            self.assertEqual(t["workers"],[0,1,2,3])
+            self.assertEqual(t["agent"],3)
             self.assertIn("DEV_ASSIGN",calls[base+1])
             self.assertIn("QA_ASSIGN",calls[base+2])
             self.assertIn("return a+b",calls[base+2])
@@ -424,14 +532,16 @@ class Service(unittest.TestCase):
             self.assertEqual(send(c,approve).status_code,409)
             t=ready(c)
             self.assertEqual(t["phase"],"review")
-            self.assertEqual(t["agent"],0)
+            # Rework restarts the relay from planning with a fresh set of employees.
+            self.assertEqual(t["workers"],[4,5,6,7])
+            self.assertEqual(t["agent"],7)
             self.assertIn("请再次核查",calls[base+4])
             self.assertIn("return a+b",calls[base+4])  # previous project files are fed back on rework
             approve["version"]=t["version"]
             with ThreadPoolExecutor(2) as pool:
                 codes=list(pool.map(lambda _:send(c,approve).status_code,range(2)))
             self.assertEqual(sorted(codes),[200,409])
-            self.assertEqual(snapshot(c)["totals"],totals(1))
+            self.assertEqual(snapshot(c)["totals"],totals(0,0,0,0,0,0,0,1))
             entry=snapshot(c)["repos"]["本地项目"]["pending"][0]
             self.assertEqual(entry["taskId"],1)
             self.assertEqual(entry["workspaceError"],"")
@@ -447,7 +557,8 @@ class Service(unittest.TestCase):
             t=ready(c)
             self.assertTrue(t.get("error"),t)
             self.assertEqual(t["id"],2)
-            self.assertEqual(t["agent"],1)
+            self.assertEqual(t["workers"],[8,9,10,11])
+            self.assertEqual(t["agent"],11)
             self.assertEqual(t["phase"],"fix")
             self.assertEqual(send(c,dict(approve,id=t["id"],version=t["version"])).status_code,409)
 
@@ -459,8 +570,9 @@ class Service(unittest.TestCase):
             self.assertEqual(send(c,create).status_code,200)
             t3=wait_phase(c,3,"done")
             self.assertEqual(t3["phase"],"done")
-            self.assertEqual(t3["agent"],2)
-            self.assertEqual(snapshot(c)["totals"],totals(1,0,1))
+            self.assertEqual(t3["workers"],[12,13,14,15])
+            self.assertEqual(t3["agent"],15)
+            self.assertEqual(snapshot(c)["totals"],totals(0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1))
             repo=snapshot(c)["repos"]["本地项目"]
             self.assertEqual([e["taskId"] for e in repo["pending"]],[3,1])
 
@@ -469,6 +581,8 @@ class Service(unittest.TestCase):
             self.assertEqual(send(c,create).status_code,200)
             t4=wait_phase(c,4,"review")
             self.assertEqual(t4["phase"],"review")
+            # Rotation continues across tasks: the relay wraps around the roster.
+            self.assertEqual(t4["workers"],[0,1,2,3])
             self.assertEqual(t4["agent"],3)
             time.sleep(1.0)
             self.assertEqual(task_of(c,4)["phase"],"review")
@@ -495,7 +609,7 @@ class Service(unittest.TestCase):
             self.assertEqual(repo["history"][0]["target"],{"repository":"acme/demo","branch":"main"})
             self.assertEqual([e["taskId"] for e in repo["pending"]],[3,1])
             self.assertEqual(repo["history"][0]["author"],"Bartek")
-            self.assertEqual(snapshot(c)["totals"],totals(1,0,1,1))
+            self.assertEqual(snapshot(c)["totals"],totals(0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1))
             patch=[x for x in gh_calls if x[0]=="PATCH" and x[1]=="/repos/acme/demo/git/refs/heads/main"]
             self.assertEqual(len(patch),1)
             self.assertEqual(patch[0][2]["sha"],repo["history"][0]["id"])
@@ -506,6 +620,7 @@ class Service(unittest.TestCase):
             self.assertEqual(send(c,create).status_code,200)
             t5=wait_phase(c,5,"review")
             self.assertEqual(t5["phase"],"review")
+            self.assertEqual(t5["workers"],[4,5,6,7])
             self.assertEqual(send(c,dict(type="approve",id=5,version=t5["version"])).status_code,200)
             repo=snapshot(c)["repos"]["本地项目"]
             self.assertEqual(len(repo["history"]),1)
@@ -553,6 +668,8 @@ class Service(unittest.TestCase):
             self.assertEqual(send(c,create).status_code,200)
             t6=wait_phase(c,6,"review")
             self.assertEqual(t6["phase"],"review")
+            # 11 still holds the failed task 2 in "fix"; the relay skips busy employees and uses 12.
+            self.assertEqual(t6["workers"],[8,9,10,12])
             self.assertEqual(send(c,dict(type="approve",id=6,version=t6["version"])).status_code,200)
             repo=snapshot(c)["repos"]["本地项目"]
             self.assertEqual([e["taskId"] for e in repo["pending"]],[6,1])
@@ -563,9 +680,10 @@ class Service(unittest.TestCase):
             self.assertIsNone(local_commit["target"])
             self.assertEqual(len(snapshot(c)["repos"]["本地项目"]["history"]),5)
             self.assertEqual([e["taskId"] for e in snapshot(c)["repos"]["本地项目"]["pending"]],[1])
-            self.assertEqual(snapshot(c)["totals"],totals(1,0,1,1,1,1))
+            # Task 6 was completed by employee 12 (11 was still holding task 2 in "fix").
+            self.assertEqual(snapshot(c)["totals"],totals(0,0,0,1,0,0,0,2,0,0,0,0,1,0,0,1))
         with TestClient(server.app,base_url=url) as c:
-            self.assertEqual(snapshot(c)["totals"],totals(1,0,1,1,1,1))
+            self.assertEqual(snapshot(c)["totals"],totals(0,0,0,1,0,0,0,2,0,0,0,0,1,0,0,1))
             self.assertEqual(c.get(path+"/tasks/1").json()["task"]["phase"],"done")
             self.assertEqual(len(snapshot(c)["repos"]["本地项目"]["history"]),5)
 
@@ -659,7 +777,9 @@ class Service(unittest.TestCase):
                 self.assertEqual(task_in(c,sid,1)["phase"],"queue")
                 self.assertEqual(send_to(c,sid,{"type":"pause","paused":True}).status_code,200)
                 t1=wait_phase(c,1,"review",sid=sid)
-                self.assertEqual(t1["agent"],0)
+                # Four stations relayed through four different employees.
+                self.assertEqual(t1["workers"],[0,1,2,3])
+                self.assertEqual(t1["agent"],3)
                 self.assertFalse(t1.get("error"))
                 self.assertEqual(len(calls)-base,4)
                 prompts="\n".join(calls[base:base+4])

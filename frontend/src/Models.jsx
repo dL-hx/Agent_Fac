@@ -1,49 +1,92 @@
-import { useEffect, useState } from 'react'
-import { Check, CircleCheck, CloudOff, Cpu, Eye, EyeOff, KeyRound, Pencil, Plus, ShieldAlert, Star, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Check, CircleCheck, CloudOff, Cpu, Eye, EyeOff, KeyRound, LoaderCircle, Pencil, Plus, RefreshCw, ShieldAlert, Star, Trash2 } from 'lucide-react'
 import { Drawer } from './Board'
 import { useDialog } from './Dialog'
+import { remote } from './factory'
 import { useT } from './i18n'
+import { LOCAL_API_PROVIDER, applyDiscoveredModels, discoverUrl, isLocalEndpoint, parseModels, preset, providers, providerName, starterModels, uniqueModelName } from './modelCatalog'
 import './models.css'
 
-const providers = {
-  OpenAI: ['GPT-4.1 mini', 'gpt-4.1-mini', 'https://api.openai.com/v1', 'OPENAI_API_KEY'],
-  DeepSeek: ['DeepSeek Chat', 'deepseek-chat', 'https://api.deepseek.com/v1', 'DEEPSEEK_API_KEY'],
-  Qwen: ['Qwen Plus', 'qwen-plus', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'DASHSCOPE_API_KEY'],
-  Zhipu: ['GLM-4-Flash', 'glm-4-flash', 'https://open.bigmodel.cn/api/paas/v4', 'ZHIPUAI_API_KEY'],
-  Moonshot: ['Kimi K2', 'kimi-k2-0905-preview', 'https://api.moonshot.cn/v1', 'MOONSHOT_API_KEY'],
-  Anthropic: ['Claude Sonnet 4', 'claude-sonnet-4-20250514', 'https://api.anthropic.com/v1', 'ANTHROPIC_API_KEY'],
-  Gemini: ['Gemini 2.5 Flash', 'gemini-2.5-flash', 'https://generativelanguage.googleapis.com/v1beta/openai', 'GEMINI_API_KEY'],
-  Ollama: ['通义千问 3（本地）', 'qwen3:8b', 'http://localhost:11434/v1', ''],
-  'LM Studio': ['本地模型', '', 'http://localhost:1234/v1', ''],
-  'OpenAI-compatible': ['', '', '', ''],
-}
+export { starterModels }
 
-function preset(provider, id) {
-  const [name, model, baseUrl, keyEnv] = providers[provider]
-  return { id, provider, name, model, baseUrl, keyEnv, temperature: 0.3, maxTokens: 4096 }
-}
-
-export const starterModels = [
-  preset('OpenAI', 'openai-mini'),
-  preset('DeepSeek', 'deepseek-chat'),
-  preset('Ollama', 'local-qwen'),
-]
-
-function providerName(provider, t) {
-  if (provider === 'OpenAI-compatible') return t('Custom · OpenAI compatible', '自定义 · 兼容 OpenAI')
-  if (provider === 'Qwen') return t('Qwen', '通义千问')
-  if (provider === 'Zhipu') return t('Zhipu', '智谱')
-  return provider
+// Ask the local backend to list models of an OpenAI-compatible endpoint.
+async function fetchModels(baseUrl, keyEnv, { signal } = {}) {
+  const url = discoverUrl(baseUrl, keyEnv, { remote })
+  if (!url) throw new Error(remote ? 'invalid-url' : 'mock-mode')
+  const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000) })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(typeof data.detail === 'string' && data.detail ? data.detail : `HTTP ${res.status}`)
+  return parseModels(data)
 }
 
 function ModelEditor({ initial, state, dispatch, close }) {
   const t = useT()
   const dialog = useDialog()
   const [draft, setDraft] = useState(initial)
+  const [models, setModels] = useState([])
+  const [probing, setProbing] = useState(false)
+  const [probe, setProbe] = useState(null)
+  const probeSeq = useRef(0)
+  const lastProbe = useRef('')
+  const listId = useRef('model-options-' + initial.id).current
   const isDefault = state.defaultModelId === initial.id
   const [makeDefault, setMakeDefault] = useState(isDefault)
   const [error, setError] = useState('')
   const creating = !state.models.some(item => item.id === initial.id)
+  const localEndpoint = isLocalEndpoint(draft.baseUrl)
+
+  // Fetch the model list from the endpoint; auto=true is the silent background
+  // pass (debounced), manual clicks surface errors the same way but always run.
+  async function discover(baseUrl, keyEnv, auto = false) {
+    const base = String(baseUrl || '').trim().replace(/\/+$/, '')
+    if (!discoverUrl(base, keyEnv, { remote })) {
+      if (!auto) setProbe({ error: true, text: remote
+        ? t('Enter an HTTP or HTTPS base URL first.', '请先填写有效的 HTTP 或 HTTPS 接口地址。')
+        : t('Model discovery needs the local service; not available in simulation.', '模拟模式不连接真实服务，无法自动获取模型列表，请手动填写。') })
+      return
+    }
+    const key = base + '\n' + String(keyEnv || '').trim()
+    const seq = ++probeSeq.current
+    lastProbe.current = key
+    setProbing(true)
+    try {
+      const ids = await fetchModels(base, keyEnv)
+      if (seq !== probeSeq.current) return
+      setModels(ids)
+      setDraft(current => applyDiscoveredModels(current, ids))
+      setProbe(ids.length
+        ? { error: false, text: t(`Fetched ${ids.length} model(s). The first one is filled in automatically; pick another or edit it manually.`,
+          `已获取 ${ids.length} 个模型，已自动填入首个；可在列表中选择或手动修改模型名称。`) }
+        : { error: true, text: t('The service returned no models. Enter the model ID manually.', '接口未返回任何模型，请手动填写模型名称。') })
+    } catch (e) {
+      if (seq !== probeSeq.current) return
+      if (e?.name === 'AbortError') return
+      const detail = e?.name === 'TimeoutError' ? t('Timed out fetching models', '获取模型列表超时')
+        : e?.message === 'invalid-url' ? t('Enter a valid base URL first.', '请先填写有效的接口地址。')
+        : e?.message === 'mock-mode' ? t('Not available in simulation mode.', '模拟模式无法自动获取，请手动填写。')
+        : e?.message || t('Failed to fetch models', '获取模型列表失败')
+      setProbe({ error: true, text: t(`Could not fetch models: ${detail}. You can still enter the model ID manually.`,
+        `未能获取模型列表：${detail}。仍可手动填写模型名称。`) })
+    } finally {
+      if (seq === probeSeq.current) setProbing(false)
+    }
+  }
+
+  // Auto-discover whenever the endpoint (or key variable) changes: on opening a
+  // local/custom preset, switching provider, or after editing the base URL. Cloud
+  // presets that already ship a model ID are left alone to avoid pointless calls.
+  useEffect(() => {
+    const base = draft.baseUrl.trim()
+    const keyEnv = draft.keyEnv.trim()
+    const key = base.replace(/\/+$/, '') + '\n' + keyEnv
+    const eligible = isLocalEndpoint(base) || !draft.model?.trim()
+    if (!eligible || !discoverUrl(base, keyEnv, { remote }) || key === lastProbe.current) return
+    const timer = setTimeout(() => { discover(base, keyEnv, true) }, 350)
+    return () => clearTimeout(timer)
+  }, [draft.baseUrl, draft.keyEnv, draft.model])
+
+  useEffect(() => () => { probeSeq.current++ }, [])
+
   async function cancel(event) {
     const changed = makeDefault !== isDefault || Object.keys(draft).some(k => draft[k] !== initial[k])
     if (changed && !(await dialog.confirm({
@@ -62,7 +105,13 @@ function ModelEditor({ initial, state, dispatch, close }) {
     const { name, value } = event.target
     setError('')
     if (name === 'provider') {
-      setDraft(preset(value, initial.id))
+      const next = preset(value, initial.id)
+      setDraft(next)
+      setModels([])
+      setProbe(null)
+      lastProbe.current = ''
+      probeSeq.current++
+      setProbing(false)
       return
     }
     setDraft({ ...draft, [name]: value })
@@ -97,6 +146,10 @@ function ModelEditor({ initial, state, dispatch, close }) {
     dispatch({ type: 'saveModel', model, makeDefault })
     close()
   }
+  function pickModel(event) {
+    const value = event.target.value
+    if (value) setDraft(current => ({ ...current, model: value }))
+  }
 
   return (
     <Drawer title={creating ? t('Add model', '新增模型') : t('Edit model', '编辑模型')} close={cancel}>
@@ -109,17 +162,36 @@ function ModelEditor({ initial, state, dispatch, close }) {
         <label>{t('Display name', '配置名称')}
           <input name="name" required maxLength={60} value={draft.name} onChange={update} />
         </label>
-        <label>{t('Model ID', '模型标识')}
-          <input name="model" required maxLength={128} value={draft.model} onChange={update} spellCheck={false} />
+        <label>{t('Model ID', '模型名称 / 标识')}
+          <span className="model-id-row">
+            <input name="model" required maxLength={128} value={draft.model} onChange={update} spellCheck={false}
+              list={listId} placeholder={t('Fetched automatically, or type a model ID', '自动获取后可直接选择，也可手动输入')} />
+            <button type="button" className="secondary model-fetch" disabled={probing} onClick={() => discover(draft.baseUrl, draft.keyEnv)}>
+              {probing ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
+              {probing ? t('Fetching…', '获取中…') : t('Fetch models', '获取模型')}
+            </button>
+          </span>
+          <datalist id={listId}>
+            {models.map(id => <option key={id} value={id} />)}
+          </datalist>
+          {models.length > 0 && (
+            <select className="model-pick" aria-label={t('Fetched models', '已获取的模型列表')}
+              value={models.includes(draft.model.trim()) ? draft.model.trim() : ''} onChange={pickModel}>
+              <option value="">{t('Pick a fetched model…', '从已获取的模型中选择…')}</option>
+              {models.map(id => <option key={id} value={id}>{id}</option>)}
+            </select>
+          )}
+          {probe && <small className="model-probe" data-error={probe.error || undefined} role={probe.error ? 'alert' : 'status'}>{probe.text}</small>}
         </label>
         <label>{t('Base URL', '接口地址')}
           <input type="url" name="baseUrl" required maxLength={512} value={draft.baseUrl} onChange={update}
-            placeholder="https://api.example.com/v1" spellCheck={false} />
+            placeholder="http://127.0.0.1:8787/v1" spellCheck={false} />
+          {localEndpoint && <small>{t('Local service detected: no API key needed. Models are fetched from /models.', '已识别为本机 API 服务：无需 API Key，模型列表将从 /models 自动获取。')}</small>}
         </label>
-        <label>{t('Key environment variable', '密钥环境变量名')}
-          <input name="keyEnv" value={draft.keyEnv} onChange={update} placeholder="OPENAI_API_KEY"
-            spellCheck={false} required={!['Ollama', 'LM Studio', 'OpenAI-compatible'].includes(draft.provider)} />
-          <small>{t('Variable name only. Never paste a key.', '仅填写变量名，请勿粘贴真实密钥。')}</small>
+        <label>{t('Key environment variable (optional)', '密钥环境变量名（可选）')}
+          <input name="keyEnv" value={draft.keyEnv} onChange={update} placeholder={t('Leave empty for local services', '本地服务可留空')}
+            spellCheck={false} />
+          <small>{t('Local API services usually need no key — leave this empty. For cloud services, enter only the environment variable name; never paste a real key.', '本地 API 服务通常无需密钥，可留空；云端服务仅填写保存密钥的环境变量名，请勿粘贴真实密钥。')}</small>
         </label>
         <div className="model-limits">
           <label>{t('Temperature', '温度')}
@@ -254,6 +326,12 @@ export function Models({ state, dispatch }) {
   const t = useT()
   const dialog = useDialog()
   const [editing, setEditing] = useState(null)
+  // New models start from the local API preset (127.0.0.1:8787/v1, no key required);
+  // the model list is fetched automatically and can still be edited by hand.
+  function newModel() {
+    const model = preset(LOCAL_API_PROVIDER, crypto.randomUUID())
+    return { ...model, name: uniqueModelName(model.name, state.models) }
+  }
   async function remove(model) {
     if (model.id === state.defaultModelId) return
     const ok = await dialog.confirm({
@@ -268,7 +346,7 @@ export function Models({ state, dispatch }) {
     <section className="models-page" aria-label={t('Model configurations', '模型配置')}>
       <div className="models-toolbar">
         <p><CloudOff size={16} />{state.api ? 'CrewAI · 使用服务端授权的兼容接口；任务可使用所选模型，或跟随接单员工的首选模型' : t('Mock · No requests sent', '模拟模式 · 不发送真实请求')}</p>
-        <button className="primary" onClick={() => setEditing(preset('OpenAI-compatible', crypto.randomUUID()))}>
+        <button className="primary" onClick={() => setEditing(newModel())}>
           <Plus size={16} />{t('Add model', '新增模型')}
         </button>
       </div>

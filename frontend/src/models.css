@@ -64,6 +64,16 @@
 .model-editor select, .model-default { cursor: pointer; }
 .model-editor [role="alert"] { color: var(--rose); font-size: 13px; }
 .model-limits { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+.model-id-row { display: flex; align-items: stretch; gap: 8px; }
+.model-id-row input { flex: 1; min-width: 0; }
+.model-fetch { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
+.model-fetch .spin { animation: model-spin 900ms linear infinite; }
+@keyframes model-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .model-fetch .spin { animation: none; } }
+.model-editor .model-pick { margin-top: 2px; }
+.model-editor small.model-probe { color: var(--mint); line-height: 1.6; }
+.model-editor small.model-probe[data-error="true"] { color: var(--amber); }
+.model-editor small.model-probe[role="alert"] { color: var(--amber); font-size: 12px; }
 
 @media (max-width: 800px) {
   .model-head { display: none; }

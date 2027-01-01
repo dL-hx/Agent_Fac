@@ -2,6 +2,7 @@
 .task[data-phase="claim"] { --signal: var(--mint); }
 .task[data-phase="code"] { --signal: var(--amber); }
 .task[data-phase="fix"] { --signal: var(--blue); }
+.task[data-phase="accept"] { --signal: var(--mint); }
 .task[data-phase="review"], .task[data-phase="done"] { --signal: var(--mint); }
 
 .away-id {
