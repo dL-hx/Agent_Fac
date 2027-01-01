@@ -1,5 +1,6 @@
 import { categories, createFactory, crew, makeTask, phases, sources } from './factory.js'
 import { commitDelivery } from './commitDemo.js'
+import { normalizeAttachments } from './taskDetails.js'
 
 const flow = ['claim', 'code', 'fix', 'test', 'review', 'done']
 const durations = { claim: 3200, code: 8200, fix: 4400, test: 5000, review: 9200 }
@@ -19,8 +20,21 @@ function modelSnapshot(state, modelId, current) {
 
 function example(task, state) {
   return {
-    ...task, custom: false, description: '', acceptance: '', priority: 'normal',
+    ...task, custom: false, description: '', acceptance: '', attachments: [], priority: 'normal',
     model: modelSnapshot(state),
+  }
+}
+
+// Text and images of the user-written detail block. Older saved tasks have no
+// `attachments`; treat them as an empty list instead of dropping the field.
+function detailOf(source, current) {
+  const attachments = source && Object.hasOwn(source, 'attachments')
+    ? normalizeAttachments(source.attachments)
+    : normalizeAttachments(current?.attachments)
+  return {
+    description: source?.description !== undefined ? String(source.description).trim() : current?.description ?? '',
+    acceptance: source?.acceptance !== undefined ? String(source.acceptance).trim() : current?.acceptance ?? '',
+    attachments,
   }
 }
 
@@ -71,20 +85,23 @@ function saveTask(state, action) {
   const title = action.title?.trim()
   if (!title) return state
   const available = state.sources ?? sources
+  const detail = detailOf(action, existing)
   const task = {
     ...(existing ?? { id: state.nextTaskId, phase: 'queue', fraction: 0 }),
     title, custom: true,
-    description: action.description?.trim() ?? existing?.description ?? '',
-    acceptance: action.acceptance?.trim() ?? existing?.acceptance ?? '',
+    description: detail.description,
+    acceptance: detail.acceptance,
+    attachments: detail.attachments,
     priority: Object.hasOwn(priorityOrder, action.priority) ? action.priority : existing?.priority ?? 'normal',
     model: modelSnapshot(state, action.modelId, existing?.model),
     useAgentModel: (!existing || existing.phase === 'queue') && action.useAgentModel === true,
     source: available.includes(action.source) ? action.source : existing?.source ?? available[0] ?? '',
     category: Object.hasOwn(categories, action.category) ? action.category : existing?.category ?? 'Feature',
   }
-  const changesScope = existing && ['title', 'description', 'acceptance', 'source', 'category', 'model']
-    .some(field => existing[field] !== task[field])
-  const restart = changesScope && ['code', 'fix', 'test', 'review'].includes(existing.phase)
+  const changesScope = existing && (['title', 'description', 'acceptance', 'source', 'category', 'model']
+    .some(field => existing[field] !== task[field]) ||
+    JSON.stringify(existing.attachments ?? []) !== JSON.stringify(task.attachments))
+  const restart = changesScope && existing && ['code', 'fix', 'test', 'review'].includes(existing.phase)
   if (restart) {
     task.phase = 'code'
     task.fraction = 0

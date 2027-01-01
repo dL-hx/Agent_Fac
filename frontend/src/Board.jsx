@@ -4,6 +4,7 @@ import { remote, phases, progress, timeOf, lanes, categories } from './factory'
 import { Sprite } from './Sprite'
 import { useT } from './i18n'
 import { useBoardMotion, useSpriteJumps } from './useBoardMotion'
+import { ImageCount } from './TaskImages'
 import './board.css'
 
 export function Category({ task }) {
@@ -32,7 +33,7 @@ const TaskCard = memo(function TaskCard({ task, open, worker }) {
   return (
     <button type="button" className="task surface" data-phase={phase} data-task={id}
       onClick={() => open({ task: id })}>
-      <span className="card-meta"><span className="number">#{id}</span><Category task={task} /></span>
+      <span className="card-meta"><span className="number">#{id}</span><Category task={task} /><ImageCount count={task.attachments?.length ?? 0} /></span>
       <strong className="task-title">{t(title)}</strong>
       {active ? (
         <span className="in-progress">
@@ -206,7 +207,7 @@ export function Details({ view, state, open, close, actions }) {
         </div>
       )}
       <div className="detail-card">
-        <div className="card-meta"><span>#{task.id}</span><Category task={task} /></div>
+        <div className="card-meta"><span>#{task.id}</span><Category task={task} /><ImageCount count={task.attachments?.length ?? 0} /></div>
         <h1>{t(task.title)}</h1>
         <p>{task.source}</p>
         <div className="detail-status">{t(phases[task.phase].label)} <strong>{progress(task)}%</strong></div>

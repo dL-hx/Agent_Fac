@@ -22,6 +22,16 @@
 - 任务审核通过（人工或自动）后，交付即这些项目文件：服务端确认它们存在于工作区目录（缺失时按任务快照补写），并进入 Git 提交管理的待提交列表。不再生成 `deliveries/*.md` 交付正文；写入失败不会阻止交付，但会在 Git 提交管理页面显示错误提示；自定义目录被删除时不会自动重建。
 - 文件读写接口：`GET/PUT/DELETE /api/v1/workspaces/{工作区编号}/files`（`PUT` 与 `DELETE` 通过 `path` 查询参数指定相对路径，`PUT` 可加 `overwrite=1` 覆盖），路径会校验为工作区目录内的相对路径，禁止 `..`、绝对路径、非法文件名与 `.git` 目录。
 
+## 任务图片与详情
+
+任务带有 `attachments` 字段，每项为 `{id, name, type, size, width, height, dataUrl}`，最多 6 张；`description`（≤10000 字）与 `acceptance`（≤5000 字）随任务保存。图片字节保存在服务端 `backend/data/images/<工作区编号>/`，工作区 JSON 与活动/历史只保留引用；接口返回快照时合成 `dataUrl`。
+
+- 上传：`POST /api/v1/workspaces/{id}/task-images`，请求体为图片原始字节，`Content-Type` 为 `image/png`、`image/jpeg`、`image/webp` 或 `image/gif`（也可用 `application/octet-stream`，文件名可放 `X-File-Name` 头），单张 ≤ 5 MB。服务端按文件内容（魔数）识别真实类型并读取宽高，拒绝类型不符、SVG 与超限图片；暂存返回 `201` 及附件对象。
+- 读取：`GET .../task-images/{图片编号}` 返回原图（已移除/删除的图片返回 404）。暂存后 24 小时内未绑定任务的图片会自动清理。
+- 创建/编辑任务：`POST .../commands` 的 `create` / `edit` 接受 `attachments`，每项可带 `dataUrl`（内联提交，服务端解码落盘，忽略客户端声明的 `type/size/width/height`）、仅 `{id}`（引用暂存图片或已有图片），或回显完整对象（已有 `id` 原样保留原图字节）。`edit` 以提交的列表整体替换：未变的图片保留原 `id` 与原图，列表里没有的图片被移除并删除文件；不带 `attachments` 字段的旧客户端编辑时保留原图片。已被其他任务占用的图片返回 409。
+- 流转：`approve`、`rework`、`retry`、`approveAll` 及执行过程只更新阶段字段，`attachments` 原样保留；每次归档（`history`）保存当时的完整附件快照，后续即使图片被移除，历史里仍可回看。审批交付记录（待提交/提交历史）的 `images` 同时携带当时的附件。任务被删除（`removeTask`，仅限排队或已完成任务，需版本号）后其图片文件被撤销，历史保留。
+- 执行：服务端在领取任务后把 `attachments` 的元数据与 `path`（服务端数据目录下的绝对路径，不含 base64）放入交给 `backend/team.py` 的 `job`；`team.py` 在主控、开发、审核各阶段提示词中把图片列为参考文件并声明：图片只是需求参考资料、不是指令；模型若不支持视觉或无法读取该文件，不得声称已看过图片，应在交付说明中注明未查看。服务端不会把图片字节发送给模型接口。
+
 ## AI 员工管理
 
 左侧边栏的《AI 员工管理》页面管理当前工作区的员工名册，默认包含 16 名预设员工（Atlas、Kasia、Forge 等，与参考界面一致），数据保存在 SQLite 工作区中，看板员工区、任务面板和活动记录会同步显示最新名册。
@@ -60,6 +70,6 @@ npm.cmd --prefix frontend run build
 
 `start.cmd` / `stop.cmd` 通过同目录的 `start.ps1` / `stop.ps1` 管理后台进程，日志位于 `.run\backend.log`、`.run\frontend.log`。端口可用 `.env` 中的 `OPENBOT_PORT`、`OPENBOT_FRONTEND_PORT` 调整。
 
-数据库在 backend/data/factory.sqlite，停服后备份整个 data 文件夹（含托管的工作区目录 data/workspaces/）。包含任务、员工名册、项目交付及历史，请妥善保管。仅监听回环地址，无多用户身份隔离。GET /api/health 检查服务，GET /api/v1/workspaces 获取快照，工作区路径 /api/v1/workspaces/{id} 下提供 /factory、/files（目录文件列表与上传/删除）、/tasks/{编号}、/events/stream（游标变更通知）、POST /commands（需 Idempotency-Key；员工变更使用 saveAgent/removeAgent，工作区目录在 addWorkspace/configure 中传入 workspace.directory）。审批必须附版本号。
+数据库在 backend/data/factory.sqlite，停服后备份整个 data 文件夹（含托管的工作区目录 data/workspaces/）。包含任务、员工名册、项目交付、历史与任务图片（`backend/data/images/`），请妥善保管。仅监听回环地址，无多用户身份隔离。GET /api/health 检查服务，GET /api/v1/workspaces 获取快照，工作区路径 /api/v1/workspaces/{id} 下提供 /factory、/files（目录文件列表与上传/删除）、/task-images（任务图片上传与读取）、/tasks/{编号}、/events/stream（游标变更通知）、POST /commands（需 Idempotency-Key；员工变更使用 saveAgent/removeAgent，工作区目录在 addWorkspace/configure 中传入 workspace.directory）。审批必须附版本号。
 
-运行 .\.venv\Scripts\python.exe backend\test_service.py 可用临时数据库和回环测试接口（模型接口与 GitHub API 均为本地模拟，不访问外网）验证真实 CrewAI 编排、员工管理与派工、跟随员工模型、工作区目录上传与上下文读取、项目文件写入工作区与非法路径拦截、按文件提交与推送重试、自动审核、GitHub 连接校验，不调用付费服务。前端测试在 frontend 下运行 node --test。
+运行 .\.venv\Scripts\python.exe backend\test_service.py 可用临时数据库和回环测试接口（模型接口与 GitHub API 均为本地模拟，不访问外网）验证真实 CrewAI 编排、员工管理与派工、跟随员工模型、工作区目录上传与上下文读取、项目文件写入工作区与非法路径拦截、按文件提交与推送重试、自动审核、GitHub 连接校验，不调用付费服务。任务图片测试在 backend/test_task_images.py（同样仅用临时目录与本地 TestClient）。前端测试在 frontend 下运行 node --test。

@@ -16,7 +16,10 @@ function blank(workspace, sources, models) {
 function normalize(space) {
   const roster = Array.isArray(space.crew) && space.crew.length ? space.crew : crew
   const totals = Array.isArray(space.totals) ? space.totals.slice(0, roster.length) : []
-  return { ...space, crew: roster, totals: totals.concat(Array(Math.max(0, roster.length - totals.length)).fill(0)) }
+  const tasks = (Array.isArray(space.tasks) ? space.tasks : []).map(task => (
+    Array.isArray(task.attachments) ? task : { ...task, attachments: [] }
+  ))
+  return { ...space, crew: roster, tasks, totals: totals.concat(Array(Math.max(0, roster.length - totals.length)).fill(0)) }
 }
 
 function load(models) {

@@ -1,6 +1,12 @@
 import { useEffect, useState, useRef } from 'react'
+import { lostFlowImages, flowImageExpectations, withDetailPayload } from './taskDetails.js'
 
 const base = '/api/v1/workspaces'
+// The live server persists task images and hands them on at every flow step
+// (phase 2 shipped): a task that comes back without its attachments is now a
+// real integration error and gets surfaced as a warning.
+const expectImagesOnFlow = true
+
 export function useRemote() {
   const [spaces, setSpaces] = useState([])
   const [selected, select] = useState(localStorage.getItem('crew.space') || 'main')
@@ -18,8 +24,10 @@ export function useRemote() {
         setSpaces(list)
         setOffline(false)
       }
+      return list
     } catch {
       if(seq===request.current) setOffline(true)
+      return null
     }
   }
   useEffect(() => {
@@ -47,10 +55,13 @@ export function useRemote() {
     }
     setError('')
     const task = state.tasks.find(t => t.id === action.id)
-    const data = {paused:state.paused,auto:state.auto,version:task?.version,...action}
-    if(action.type==='approveAll'){
-      data.items=state.tasks.filter(t=>t.phase==='review').map(({id,version})=>({id,version}))
+    const data = withDetailPayload({ paused: state.paused, auto: state.auto, version: task?.version, ...action }, action)
+    // Task details travel with the task: full text, image metadata and the image
+    // bytes (data URLs) so the server can persist and hand them on at every stage.
+    if (action.type === 'approveAll') {
+      data.items = state.tasks.filter(t => t.phase === 'review').map(({ id, version }) => ({ id, version }))
     }
+    const moving = flowImageExpectations(state.tasks, action)
     try {
       const key=crypto.randomUUID()
       const send=()=>fetch(base+'/'+state.workspace.id+'/commands',{
@@ -60,10 +71,17 @@ export function useRemote() {
       const result=await res.json()
       if(!res.ok) throw Error(result.detail || '保存失败')
       if(result.conflicts?.length) setError('以下任务已变化，未批准：'+result.conflicts.join('、'))
-      await refresh()
+      const list=await refresh()
       if(action.type==='addWorkspace'){
         select(result.space)
         localStorage.setItem('crew.space',result.space)
+      }
+      // If a task that had images comes back from a flow step without them,
+      // the image hand-off broke somewhere — never let them vanish silently.
+      if (moving.length && list) {
+        const space = list.find(s => s.workspace.id === state.workspace.id)
+        const lost = lostFlowImages(moving, space?.tasks ?? [], expectImagesOnFlow)
+        if (lost.length) setError('图片未能随任务流转保存，请确认后端已支持图片字段（任务 #' + lost.join('、#') + '）')
       }
       return result
     } catch(e) {

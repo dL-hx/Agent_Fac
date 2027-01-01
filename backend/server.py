@@ -1,11 +1,12 @@
 """OpenBOT local single-user service. Run one uvicorn process."""
-import asyncio, contextlib, difflib, json, os, re, sqlite3, sys, time, uuid
+import asyncio, base64, binascii, contextlib, difflib, json, os, re, shutil, sqlite3, struct, sys, time, uuid
+import hashlib
 from collections import deque
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 import httpx
 from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 
@@ -61,9 +62,21 @@ def now():
 HEAVY_DIRS={".git",".hg",".svn","node_modules",".venv","venv","env","__pycache__",".pytest_cache",
     ".mypy_cache",".ruff_cache",".tox","dist","build",".next",".nuxt","coverage",".idea",".vscode","work-build"}
 SENSITIVE_SUFFIXES=(".pem",".key",".p12",".pfx",".jks",".keystore",".ppk")
+# Binary images are never readable text: excluding them from project context keeps stale
+# or model-fabricated image files out of the lead's snapshot (their paths leak into the plan).
+IMAGE_SUFFIXES=(".png",".jpg",".jpeg",".gif",".webp",".bmp",".ico",".svg")
 RESERVED_NAMES={"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LPT{i}" for i in range(1,10))}
 MAX_FILES=500
 MAX_UPLOAD=10*1024*1024
+MAX_IMAGE_BYTES=5*1024*1024
+MAX_IMAGES=6
+IMAGE_UPLOAD_TTL=24*60*60*1000
+IMAGE_TYPES=(("png","image/png",lambda b:b.startswith(b"\x89PNG\r\n\x1a\n")),
+    ("jpg","image/jpeg",lambda b:b.startswith(b"\xff\xd8\xff")),
+    ("gif","image/gif",lambda b:b[:6] in (b"GIF87a",b"GIF89a")),
+    ("webp","image/webp",lambda b:len(b)>=12 and b[:4]==b"RIFF" and b[8:12]==b"WEBP"))
+# data URLs in create/edit commands are capped separately from raw uploads.
+MAX_IMAGE_DATAURL=7*1024*1024
 CONTEXT_MAX_FILES=40
 CONTEXT_MAX_CHARS=24000
 CONTEXT_FILE_CHARS=4000
@@ -108,9 +121,220 @@ def validate_directory(value):
     require(os.access(resolved,os.R_OK|os.W_OK),"工作区目录需要可读写权限")
     return str(resolved)
 
+def normalize_attachments(s,items,tid=None,save=True):
+    """Validate/persist task attachments. Trust server-detected type, size and dimensions.
+
+    Each item may be an existing reference ({id}), a staged upload ({id} written by
+    POST /task-images) or an inline image ({dataUrl|data,...}) that is persisted here.
+    Returns [(attachment_id, meta)] keeping incoming order.
+    """
+    require(isinstance(items,list) and len(items)<=MAX_IMAGES,"每个任务最多保留 6 张图片")
+    resolved=[];seen=set()  # (existing meta or None, raw bytes, name)
+    for item in items:
+        require(isinstance(item,dict),"图片引用格式错误")
+        iid=item.get("id")
+        data_url=item.get("dataUrl")
+        inline=isinstance(data_url,str) and data_url.startswith("data:") or isinstance(item.get("data"),(bytes,bytearray))
+        # A caller echoing back a saved attachment carries its real id together with bytes.
+        # Existing references win (ids are unguessable); only callers without a known id
+        # fall through to inline decoding, so a dataUrl never smuggles another id/bytes pair.
+        known=isinstance(iid,str) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}",iid) and iid in (s.get("uploads") or {})
+        if known and not inline:
+            meta=s["uploads"][iid]
+            # A revoked id is never resurrected even if the caller supplies bytes too.
+            require(not meta.get("deleted"),"图片不存在或已删除，请重新上传")
+            require(meta.get("taskId") in (None,tid),"图片已归属其他任务",409)
+            require(iid not in seen,"图片重复引用")
+            seen.add(iid)
+            resolved.append((meta,None,None))
+            continue
+        if known:
+            require(not s["uploads"][iid].get("deleted"),"图片不存在或已删除，请重新上传")
+        if inline:
+            if isinstance(data_url,str) and data_url.startswith("data:"):
+                require(data_url.startswith("data:image/"),"图片数据格式错误")
+                header,sep,encoded=data_url.partition(",")
+                require(sep=="," and ";base64" in header.lower(),"仅支持 base64 图片数据")
+                require(len(data_url)<=MAX_IMAGE_DATAURL,"单张图片不能超过 5 MB",413)
+                try:
+                    raw=base64.b64decode(encoded.strip(),validate=True)
+                except (binascii.Error,ValueError):
+                    raise HTTPException(422,"图片数据不是有效的 base64") from None
+            else:
+                raw=bytes(item["data"])
+            require(0<len(raw)<=MAX_IMAGE_BYTES,"单张图片不能超过 5 MB",413)
+            ext,mime=sniff_image(raw)
+            require(bool(ext),"仅支持 PNG、JPG、GIF、WebP 图片")
+            # Same content as an attachment already kept on this task: reuse it instead
+            # of duplicating bytes (and a fresh id) when a client echoes the full list.
+            digest=hashlib.sha256(raw).hexdigest()
+            old={i["id"] for i in t_attachments_for(tid,s)}
+            same=next((meta for i,meta in (s.get("uploads") or {}).items()
+                if i in old and i not in seen and not meta.get("deleted") and meta.get("sha256")==digest),None)
+            if same is not None:
+                seen.add(same["id"])
+                resolved.append((same,None,None))
+                continue
+            resolved.append((None,raw,item.get("name")))
+            continue
+        raise HTTPException(422,"图片不存在或已删除，请重新上传")
+    # Validate the whole list before writing anything so a bad item leaves no orphans.
+    out=[]
+    for meta,payload,name in resolved:
+        if meta is None:
+            meta=persist_image(s,payload,name=name,sid=s["workspace"]["id"],task_id=None)
+        out.append((meta["id"],meta))
+    return out
+
+def t_attachments_for(tid,s):
+    if tid is None:
+        return []
+    t=next((x for x in s.get("tasks",[]) if x["id"]==tid),None)
+    return t.get("attachments",[]) if t else []
+
+def image_dir(sid):
+    root=(DATA/"images").resolve()
+    folder=(root/sid).resolve()
+    require(folder.parent==root,"工作区标识不合法")
+    return folder
+
+def image_ext(meta):
+    return meta.get("ext") or {"image/png":"png","image/jpeg":"jpg","image/gif":"gif","image/webp":"webp"}.get(meta.get("type"),"png")
+
+def image_file(sid,meta):
+    return image_dir(sid)/(meta["id"]+"."+image_ext(meta))
+
+def image_data_url(sid,meta):
+    try:
+        raw=image_file(sid,meta).read_bytes()
+    except OSError:
+        return ""
+    return "data:"+meta["type"]+";base64,"+base64.b64encode(raw).decode("ascii")
+
+def public_attachment(sid,meta):
+    return {"id":meta["id"],"name":meta["name"],"type":meta["type"],"size":meta["size"],
+        "width":meta["width"],"height":meta["height"],"dataUrl":image_data_url(sid,meta)}
+
+def persist_image(s,raw,name=None,sid=None,task_id=None):
+    """Write bytes under the server data dir and register metadata; never trust the client."""
+    sid=sid or s["workspace"]["id"]
+    ext,mime=sniff_image(raw)
+    require(bool(ext),"仅支持 PNG、JPG、GIF、WebP 图片")
+    width,height=image_dimensions(raw,mime)
+    iid=uuid.uuid4().hex
+    folder=image_dir(sid)
+    try:
+        folder.mkdir(parents=True,exist_ok=True)
+        target=folder/(iid+"."+ext)
+        target.write_bytes(raw)
+    except OSError as exc:
+        raise HTTPException(422,"保存图片失败："+(exc.strerror or type(exc).__name__)) from None
+    meta={"id":iid,"name":safe_image_name(name,ext),"type":mime,"ext":ext,"size":len(raw),
+        "width":width,"height":height,"sha256":hashlib.sha256(raw).hexdigest(),
+        "createdAt":now(),"taskId":task_id,"deleted":False}
+    s.setdefault("uploads",{})[iid]=meta
+    return meta
+
+def image_refs(s,t):
+    uploads=s.get("uploads") or {}
+    return [public_attachment(s["workspace"]["id"],uploads[i["id"]])
+        for i in t.get("attachments",[])
+        if isinstance(i,dict) and i.get("id") in uploads and not uploads[i["id"]].get("deleted")]
+
+def own_upload(s,iid):
+    require(isinstance(iid,str) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}",iid),"图片标识不合法")
+    meta=(s.get("uploads") or {}).get(iid)
+    require(meta and not meta.get("deleted"),"图片不存在或已过期，请重新上传",404)
+    return meta
+
+def drop_uploads(s,ids):
+    """Remove only attachments no task references any more; delete their files."""
+    used={i["id"] for t in s["tasks"] for i in t.get("attachments",[])}
+    sid=s["workspace"]["id"]
+    for iid in ids:
+        if iid not in used and (s.get("uploads") or {}).get(iid):
+            s["uploads"][iid]["deleted"]=True
+            with contextlib.suppress(OSError):
+                image_file(sid,s["uploads"][iid]).unlink()
+
+def sweep_uploads(s):
+    """Expire never-attached uploads so abandoned editor drafts do not accumulate."""
+    uploads=s.get("uploads") or {}
+    used={i["id"] for t in s["tasks"] for i in t.get("attachments",[])}
+    stale=[iid for iid,meta in uploads.items() if iid not in used and meta.get("taskId") is None
+        and now()-meta.get("createdAt",0)>IMAGE_UPLOAD_TTL]
+    drop_uploads(s,stale)
+    return bool(stale)
+
+def sniff_image(raw):
+    for ext,mime,check in IMAGE_TYPES:
+        if check(raw):
+            return ext,mime
+    return None,None
+
+def safe_image_name(value,ext):
+    name=unquote(value or "") if isinstance(value,str) else ""
+    if not re.search(r"\.(png|jpe?g|gif|webp)$",name.strip(),re.I):
+        name=(name.strip(" .") or "image")+"."+ext
+    raw=re.sub(r"[\\/\x00-\x1f\x7f]","_",name).strip(" .")
+    if not raw:
+        raw="image."+ext
+    if len(raw)>120:
+        raw=raw[-120:].lstrip(" .") or "image."+ext
+    return raw
+
+def image_dimensions(raw,mime):
+    """Read intrinsic width/height from image headers. Returns (None,None) if unknown."""
+    try:
+        if mime=="image/png" and len(raw)>=24 and raw[12:16]==b"IHDR":
+            w,h=struct.unpack(">II",raw[16:24])
+            return (w or None,h or None)
+        if mime=="image/gif" and len(raw)>=10:
+            w,h=struct.unpack("<HH",raw[6:10])
+            return (w or None,h or None)
+        if mime=="image/jpeg":
+            i=2
+            while i+3<len(raw):
+                if raw[i]!=0xFF:
+                    break
+                marker=raw[i+1]
+                if marker in (0xD8,0xD9) or 0xD0<=marker<=0xD7:
+                    i+=2; continue
+                seg_len=struct.unpack(">H",raw[i+2:i+4])[0]
+                if seg_len<2 or i+2+seg_len>len(raw):
+                    break
+                if marker in (0xC0,0xC1,0xC2,0xC3,0xC5,0xC6,0xC7,0xC9,0xCA,0xCB,0xCD,0xCE,0xCF):
+                    if i+9<=len(raw):
+                        h,w=struct.unpack(">HH",raw[i+5:i+9])
+                        return (w or None,h or None)
+                    break
+                i+=2+seg_len
+        if mime=="image/webp" and len(raw)>=30 and raw[:4]==b"RIFF" and raw[8:12]==b"WEBP":
+            kind=raw[12:16]
+            if kind==b"VP8X":
+                w=1+int.from_bytes(raw[24:27],"little")
+                h=1+int.from_bytes(raw[27:30],"little")
+                return (w,h)
+            if kind==b"VP8L" and len(raw)>=25:
+                b=raw[21:25]
+                w=1+(((b[1]&0x3F)<<8)|b[0])
+                h=1+(((b[3]&0x0F)<<10)|(b[2]<<2)|((b[1]&0xC0)>>6))
+                return (w,h)
+            if kind==b"VP8 " and len(raw)>=30 and raw[23:26]==b"\x9d\x01\x2a":
+                w=struct.unpack("<H",raw[26:28])[0]&0x3FFF
+                h=struct.unpack("<H",raw[28:30])[0]&0x3FFF
+                return (w or None,h or None)
+    except (struct.error,IndexError):
+        pass
+    return (None,None)
+
 def public_space(s):
     directory=directory_of(s)
     s["directory"]=directory
+    # Resolve public attachments while the server-only upload registry is still
+    # available, then strip it so paths/metadata never reach the browser.
+    s["tasks"]=[snapshot_task(s,t) for t in s.get("tasks",[])]
+    s.pop("uploads",None)
     s.setdefault("workspace",{})["directory"]=directory
     base=workspace_dir(s)
     s["directoryPath"]=str(base)
@@ -184,7 +408,7 @@ def project_context(s):
             if len(files)>=200 or seen>3000:
                 truncated_tree=True
                 break
-            if name.startswith(".") or name.lower().endswith(SENSITIVE_SUFFIXES) or name.startswith("~$"):
+            if name.startswith(".") or name.lower().endswith(SENSITIVE_SUFFIXES) or name.lower().endswith(IMAGE_SUFFIXES) or name.startswith("~$"):
                 continue
             full=Path(root)/name
             try:
@@ -272,6 +496,10 @@ def project_path(value):
     parts=rel.split("/")
     require(all(not p.startswith(".") and p not in HEAVY_DIRS and p!="deliveries" for p in parts),
         "生成文件不能写入隐藏目录、依赖目录或 deliveries："+rel)
+    # Binary images live in assets/ and are copied there by the server; a model cannot
+    # emit real image bytes, so any image file it "writes" would be corrupt filler.
+    require(not rel.lower().endswith((".png",".jpg",".jpeg",".gif",".webp",".ico",".bmp")),
+        "生成的项目不能包含图片文件（参考图片已由系统放在 assets/，直接引用相对路径）："+rel)
     return rel
 
 def apply_project(s,files,baseline=None):
@@ -330,7 +558,17 @@ def ensure_crew(s):
 def blank(w,sources):
     crew=[dict(a) for a in DEFAULT_CREW]
     return dict(workspace=w,sources=sources,models=MODELS,defaultModelId=MODELS[0]["id"],crew=crew,
-        tasks=[],events=[],totals=[0]*len(crew),paused=False,auto=False,speed=1,nextTaskId=1,cursor=0,api=True,repos={})
+        tasks=[],events=[],totals=[0]*len(crew),paused=False,auto=False,speed=1,nextTaskId=1,cursor=0,api=True,repos={},uploads={})
+
+def attachment_ids(t):
+    return [i["id"] for i in t.get("attachments",[]) if isinstance(i,dict) and isinstance(i.get("id"),str)]
+
+def snapshot_task(s,t):
+    """Return a task with full public attachment payloads (never server paths)."""
+    copy=dict(t)
+    copy.setdefault("attachments",[])
+    copy["attachments"]=image_refs(s,t)
+    return copy
 
 def load(sid):
     row = db.execute("SELECT body FROM spaces WHERE id=?",(sid,)).fetchone()
@@ -339,6 +577,13 @@ def load(sid):
     s.setdefault("auto",False)
     s.setdefault("repos",{})
     s.setdefault("directory","")
+    s.setdefault("uploads",{})
+    for t in s.get("tasks",[]):
+        # Legacy releases stored attachments under "images"; migrate to the public field.
+        legacy=t.pop("images",None)
+        t.setdefault("attachments",[])
+        if legacy and not t["attachments"]:
+            t["attachments"]=[{"id":i["id"]} for i in legacy if isinstance(i,dict) and i.get("id") in s["uploads"]]
     ensure_crew(s)
     # Untouched factory presets get the larger output budget needed for complete projects.
     for m in s["models"]:
@@ -358,11 +603,18 @@ def save(s):
 
 def event(s,t,phase,manual=False):
     s["events"].insert(0,dict(id=(s["events"][0]["id"] if s["events"] else 0)+1,
-        taskId=t["id"],agent=t.get("agent"),at=now(),title=t["title"],phase=phase,manual=manual))
+        taskId=t["id"],agent=t.get("agent"),at=now(),title=t["title"],phase=phase,manual=manual,
+        attachmentIds=attachment_ids(t)))
     t["version"]+=1
 
 def archive(s,t):
-    db.execute("INSERT OR IGNORE INTO history VALUES (?,?,?,?)",(s["workspace"]["id"],t["id"],t["version"],json.dumps(t,ensure_ascii=False)))
+    # History keeps a self-contained snapshot: once an image is removed from the
+    # live task (edit/removeTask) its binary is revoked, but the archived record
+    # must still show what the task looked like at that moment.
+    snap=dict(t)
+    snap.pop("images",None)
+    snap["attachments"]=image_refs(s,t)
+    db.execute("INSERT OR IGNORE INTO history VALUES (?,?,?,?)",(s["workspace"]["id"],t["id"],t["version"],json.dumps(snap,ensure_ascii=False)))
 
 def find(s,tid):
     task=next((x for x in s["tasks"] if x["id"]==tid),None)
@@ -581,6 +833,7 @@ def make_delivery(s,task,manual):
             "en":task["title"],"zh":task["title"]}]
     entry={"id":"d"+uuid.uuid4().hex[:10],"taskId":task["id"],"taskIds":[task["id"]],"time":moment,
         "author":author,"message":delivery_message(template,task),"files":files,
+        "images":image_refs(s,task),
         "target":{"repository":config["repository"],"branch":config["branch"]} if config else None,
         "status":"pending","error":"","workspaceFiles":[],"workspaceError":""}
     return repo,entry,config
@@ -627,6 +880,7 @@ def deliver(s,task,manual):
         else:
             repo["history"].insert(0,{"id":sha,"time":now(),"taskId":task["id"],"taskIds":[task["id"]],
                 "author":entry["author"],"message":entry["message"],
+                "images":entry.get("images",[]),
                 "files":[{k:v for k,v in f.items() if k!="content"} for f in entry["files"]],
                 "target":entry["target"],"pushed":True})
             repo["history"]=repo["history"][:200]
@@ -735,21 +989,47 @@ def command(s,a):
         require(1<=len(title)<=80 and a["source"] in s["sources"] and a["category"] in ["Feature","Bug","Design","Safety","Speed"])
         require(priority in ("high","normal","low"),"优先级格式错误")
         if op=="create":
-            t=dict(id=s["nextTaskId"],version=0,attempt=0)
+            follow=a.get("useAgentModel") is True
+            if follow:
+                model=next((m for m in s["models"] if m["id"]==s["defaultModelId"]),None) or next(iter(s["models"]),None)
+            else:
+                model=next((m for m in s["models"] if m["id"]==a.get("modelId",s["defaultModelId"])),None)
+            require(model,"模型已移除，请重新选择")
+            pairs=normalize_attachments(s,a.get("attachments") or a.get("images") or [],None)
+            t=dict(id=s["nextTaskId"],version=0,attempt=0,attachments=[{"id":i} for i,_ in pairs])
             s["nextTaskId"]+=1
             s["tasks"].insert(0,t)
-            follow=a.get("useAgentModel") is True
+            for iid,_ in pairs:
+                s["uploads"][iid]["taskId"]=t["id"]
         else:
             t=find(s,a["id"])
             require(t["version"]==a["version"] and t["phase"]!="done","任务已变化，请刷新",409)
             archive(s,t)
+            follow=a.get("useAgentModel") is True and t["phase"]=="queue"
+            if follow:
+                model=next((m for m in s["models"] if m["id"]==s["defaultModelId"]),None) or next(iter(s["models"]),None)
+            else:
+                model=next((m for m in s["models"] if m["id"]==a.get("modelId",s["defaultModelId"])),None)
+            require(model,"模型已移除，请重新选择")
+            old_ids=attachment_ids(t)
+            kept=set()
             for k in ("error","agent","plan","artifact","files","baseline","checks","audit","summary","previous","feedback"):
                 t.pop(k,None)
-            follow=a.get("useAgentModel") is True and t["phase"]=="queue"
-        if follow:
-            model=next((m for m in s["models"] if m["id"]==s["defaultModelId"]),None) or next(iter(s["models"]),None)
-        else:
-            model=next((m for m in s["models"] if m["id"]==a.get("modelId",s["defaultModelId"])),None)
+            if "attachments" in a or "images" in a:
+                # Existing ids stay untouched (and keep their original bytes); the whole
+                # submitted list is the new order, and anything dropped is cleaned up.
+                pairs=normalize_attachments(s,a["attachments"] if "attachments" in a else a["images"],t["id"])
+                new_ids=[iid for iid,_ in pairs]
+                t["attachments"]=[{"id":iid} for iid in new_ids]
+                kept=set(new_ids)
+                drop_uploads(s,[iid for iid in old_ids if iid not in kept])
+            else:
+                # Older clients that do not know about attachments keep existing ones.
+                still=[i for i in t.setdefault("attachments",[]) if i.get("id") in (s.get("uploads") or {}) and not s["uploads"][i["id"]].get("deleted")]
+                t["attachments"]=still
+                kept={i["id"] for i in still}
+            for iid in kept:
+                s["uploads"][iid]["taskId"]=t["id"]
         require(model,"模型已移除，请重新选择")
         t.update(title=title,description=a.get("description","")[:10000],acceptance=a.get("acceptance","")[:5000],
             category=a["category"],source=a["source"],priority=priority,model=model,
@@ -776,6 +1056,14 @@ def command(s,a):
                 event(s,t,"rework",True)
             else:
                 ship(s,t,True)
+    elif op=="removeTask":
+        t=find(s,a["id"])
+        require(t["version"]==a["version"],"任务已变化，请刷新",409)
+        require(t["phase"] in ("queue","done"),"任务正在执行或待审核，请先暂停或完成后再删除",409)
+        archive(s,t)
+        s["tasks"]=[x for x in s["tasks"] if x["id"]!=t["id"]]
+        drop_uploads(s,attachment_ids(t))
+        result["id"]=t["id"]
     elif op=="saveGithub":
         project=a.get("project")
         require(isinstance(project,str) and project in s["sources"],"项目不存在")
@@ -826,6 +1114,7 @@ def command(s,a):
         moment=now()
         task_ids=list(dict.fromkeys(tid for entry,_ in chosen for tid in entry.get("taskIds",[entry["taskId"]])))
         files=[{k:v for k,v in f.items() if k!="content"} for _,f in chosen]
+        images=list({i["id"]:i for entry,_ in chosen for i in entry.get("images",[])}.values())
         authors=list(dict.fromkeys(entry.get("author") or "主控" for entry,_ in chosen))
         author="、".join(authors[:3])+(f" 等 {len(authors)} 人" if len(authors)>3 else "")
         if config:
@@ -838,11 +1127,11 @@ def command(s,a):
             except Exception as exc:
                 raise HTTPException(502,"推送 GitHub 失败（"+type(exc).__name__+"）")
             commit={"id":sha,"time":moment,"taskId":task_ids[0],"taskIds":task_ids,"author":author,
-                "message":message,"files":files,"pushed":True,
+                "message":message,"files":files,"pushed":True,"images":images,
                 "target":{"repository":config["repository"],"branch":config["branch"]}}
         else:
             commit={"id":uuid.uuid4().hex[:7],"time":moment,"taskId":task_ids[0],"taskIds":task_ids,"author":author,
-                "message":message,"files":files,"pushed":False,"target":None}
+                "message":message,"files":files,"pushed":False,"target":None,"images":images}
         done_paths=set(paths)
         for entry in repo["pending"]:
             entry["files"]=[f for f in entry["files"] if f["path"] not in done_paths]
@@ -861,6 +1150,8 @@ def update(sid,tid,version,**fields):
         t=find(s,tid)
         if t["version"]!=version:
             return None
+        # Re-read the task so attachments stay pinned to the task across transitions.
+        t.setdefault("attachments",[])
         t.update(fields)
         event(s,t,"blocked" if t.get("error") else t["phase"])
         save(s)
@@ -884,7 +1175,36 @@ async def run(sid,t,agent,model):
             stdin=-1,stdout=-1,stderr=None if env.get("OPENBOT_TEST_TRACE") else asyncio.subprocess.DEVNULL,
             env=env,cwd=DATA,limit=2000000)
         context=await asyncio.to_thread(project_context, load(sid))
-        job=dict(t,model=model,agent=aid,
+        # Project the task visible at claim time (with its attachments), not the stale
+        # copy handed to run() by the scheduler loop; only IDs/metadata, never raw base64.
+        live=load(sid)
+        claimed=find(live,tid)
+        base=await asyncio.to_thread(ensure_base_dir,live)
+        assets=base/"assets"
+        attachments=[]
+        names=set()
+        for meta in ((live.get("uploads") or {}).get(i["id"]) for i in claimed.get("attachments",[])):
+            if not meta or meta.get("deleted") or not image_file(sid,meta).is_file():
+                continue
+            src=image_file(sid,meta)
+            name=meta.get("name") or (meta["id"]+"."+image_ext(meta))
+            if name.lower() in names:
+                name=meta["id"]+"-"+name
+            names.add(name.lower())
+            # Copy the image into the workspace so the run can verify it locally;
+            # assets/ is a plain folder, not one of the forbidden project paths.
+            target=assets/name
+            try:
+                assets.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(src,target)
+                copied=True
+            except OSError:
+                copied=False
+            ref={k:v for k,v in dict(public_attachment(sid,meta),path=str(src)).items() if k!="dataUrl"}
+            ref["workspacePath"]=str(target) if copied else ""
+            ref["workspaceRel"]="assets/"+name if copied else ""
+            attachments.append(ref)
+        job=dict(t,model=model,agent=aid,attachments=attachments,
             employee=dict(name=agent["name"],role=agent.get("role",""),prompt=agent.get("prompt","")),
             project=context)
         proc.stdin.write(json.dumps(job).encode())
@@ -1010,6 +1330,10 @@ async def guard(req:Request,call_next):
     host=req.headers.get("host")
     if host not in (f"127.0.0.1:{PORT}",f"localhost:{PORT}") or req.headers.get("origin") not in (None,"http://"+host) or req.headers.get("sec-fetch-site")=="cross-site":
         return JSONResponse({"detail":"仅限本机同源访问"},403)
+    if req.method=="POST" and req.url.path.endswith("/task-images"):
+        declared=req.headers.get("content-length","")
+        if declared.isdigit() and int(declared)>MAX_IMAGE_BYTES:
+            return JSONResponse({"detail":"单张图片不能超过 5 MB"},status_code=413)
     response=await call_next(req)
     response.headers["Cache-Control"]="no-store"
     response.headers["X-Frame-Options"]="DENY"
@@ -1084,7 +1408,51 @@ async def factory(sid:str):
 
 @app.get(prefix+"/tasks/{tid}")
 async def detail(sid:str,tid:int):
-    return {"task":find(load(sid),tid),"history":[json.loads(x[0]) for x in db.execute("SELECT body FROM history WHERE space=? AND task=? ORDER BY version DESC",(sid,tid))]}
+    live=load(sid)
+    found=next((x for x in live.get("tasks",[]) if x["id"]==tid),None)
+    rows=[json.loads(body) for (body,) in db.execute("SELECT body FROM history WHERE space=? AND task=? ORDER BY version DESC",(sid,tid))]
+    # Task may have been deleted by a later operation; history still resolves the archived images.
+    if found is None and not rows:
+        raise HTTPException(404,"任务不存在")
+    history=[]
+    for old in rows:
+        old.pop("images",None)
+        atts=old.get("attachments") or []
+        if not all(isinstance(i,dict) and "dataUrl" in i and "type" in i for i in atts):
+            # Rows archived before attachment snapshots stored ids only.
+            old["attachments"]=image_refs(live,old)
+        history.append(old)
+    return {"task":snapshot_task(live,found) if found else None,"history":history}
+
+@app.post(prefix+"/task-images",status_code=201)
+async def upload_task_image(req:Request,sid:str):
+    """Persist one raw task image; metadata is derived from the bytes, not headers."""
+    load(sid)
+    length=req.headers.get("content-length","")
+    require(not (length.isdigit() and int(length)>MAX_IMAGE_BYTES),"单张图片不能超过 5 MB",413)
+    raw=await req.body()
+    require(0<len(raw)<=MAX_IMAGE_BYTES,"单张图片不能超过 5 MB",413)
+    declared=req.headers.get("content-type","").split(";")[0].strip().lower()
+    ext,mime=sniff_image(raw)
+    require(bool(ext),"仅支持 PNG、JPG、GIF、WebP 图片")
+    if declared and declared not in ("application/octet-stream","image/*"):
+        require(declared==mime,"图片内容与声明的类型不一致")
+    filename=req.headers.get("x-file-name") or ""
+    with db:
+        s=load(sid)
+        if sweep_uploads(s):
+            save(s)
+        meta=persist_image(s,raw,name=filename or ("image."+ext),sid=sid,task_id=None)
+        save(s)
+    return public_attachment(sid,meta)
+
+@app.get(prefix+"/task-images/{iid}")
+async def get_task_image(sid:str,iid:str):
+    s=load(sid)
+    meta=own_upload(s,iid)
+    target=image_file(sid,meta)
+    require(target.is_file(),"图片文件不存在",404)
+    return FileResponse(target,media_type=meta["type"],headers={"Cache-Control":"private, max-age=3600","X-Content-Type-Options":"nosniff"})
 
 @app.get(prefix+"/files")
 async def list_files(sid:str):
@@ -1282,8 +1650,11 @@ async def events(sid:str,after:int=0):
 async def write(req:Request,sid:str,tid:int|None=None):
     key=req.headers.get("idempotency-key","")
     require(1<=len(key)<=100,"缺少幂等键")
+    length=req.headers.get("content-length","")
+    cap=MAX_IMAGES*MAX_IMAGE_DATAURL+100000
+    require(not (length.isdigit() and int(length)>cap),"上传内容过大",413)
     raw=await req.body()
-    require(len(raw)<=100000)
+    require(len(raw)<=cap,"上传内容过大",413)
     try:
         a=json.loads(raw)
         if tid is not None:
@@ -1292,13 +1663,32 @@ async def write(req:Request,sid:str,tid:int|None=None):
         elif req.url.path.endswith("/tasks"):
             a["type"]="create"
         signature=json.dumps([sid,a],sort_keys=True)
+        # Idempotency bookkeeping must not store inline image bytes: the workspace
+        # JSON already holds image references and the binaries live in DATA/images.
+        # Keep the attachment identity list in the signature so reusing a key with a
+        # different image set is still detected as a conflict.
+        sig_obj=dict(a) if isinstance(a,dict) else a
+        if isinstance(a,dict):
+            def fingerprint(item):
+                if not isinstance(item,dict):
+                    return item
+                if isinstance(item.get("id"),str):
+                    return {"id":item["id"]}
+                url=item.get("dataUrl")
+                return {"dataUrl":hashlib.sha256(url.encode()).hexdigest() if isinstance(url,str) else None,
+                        "name":item.get("name")}
+            if isinstance(sig_obj.get("attachments"),list):
+                sig_obj["attachments"]=[fingerprint(i) for i in sig_obj["attachments"]]
+            if isinstance(sig_obj.get("images"),list):
+                sig_obj["images"]=[fingerprint(i) for i in sig_obj["images"]]
+        stored=json.dumps([sid,sig_obj],sort_keys=True)
         with db:
             old=db.execute("SELECT body,answer FROM commands WHERE key=?",(key,)).fetchone()
             if old:
-                require(old[0]==signature,"幂等键重复",409)
+                require(old[0]==stored,"幂等键重复",409)
                 return json.loads(old[1])
             result=command(load(sid),a)
-            db.execute("INSERT INTO commands VALUES (?,?,?)",(key,signature,json.dumps(result)))
+            db.execute("INSERT INTO commands VALUES (?,?,?)",(key,stored,json.dumps(result)))
             return result
     except (KeyError,ValueError,TypeError,AttributeError):
         raise HTTPException(422,"请检查输入字段")
