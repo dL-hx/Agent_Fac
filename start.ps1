@@ -128,9 +128,26 @@ function Save-ServiceState {
   Set-Content -LiteralPath $PortFile -Value "$Port" -Encoding ASCII
 }
 
-$Python = Join-Path $Root '.venv\Scripts\python.exe'
+$VenvDir = Join-Path $Root '.venv'
+$Python = Join-Path $VenvDir 'Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $Python)) {
   Fail 'Missing .venv. See README-CrewAI.md for setup.'
+}
+# The venv launcher only checks that python.exe exists, so a venv whose base
+# interpreter was removed still passes Test-Path. Make sure it really runs.
+$pythonVersion = $null
+try {
+  $pythonVersion = & $Python -c 'import sys; sys.stdout.write(sys.version.split()[0])' 2>$null
+} catch { $pythonVersion = $null }
+if ($LASTEXITCODE -ne 0 -or -not $pythonVersion) {
+  Fail "The virtual environment at .venv is not usable (its base interpreter is missing or broken). Recreate it: python -m venv .venv; .\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt"
+}
+# Run the backend from inside the venv so child processes (crewai, uv, python)
+# resolve to .venv\Scripts as well.
+$env:VIRTUAL_ENV = $VenvDir
+$venvScripts = Join-Path $VenvDir 'Scripts'
+if (($env:PATH -split ';') -notcontains $venvScripts) {
+  $env:PATH = "$venvScripts;$env:PATH"
 }
 if (-not (Test-Path -LiteralPath (Join-Path $Root 'frontend\node_modules\vite\bin\vite.js'))) {
   Fail 'Missing frontend dependencies. Run: npm.cmd --prefix frontend ci'
