@@ -20,17 +20,10 @@ export function RunControls({ state, dispatch, open }) {
   }
   return (
     <div className="run-controls">
-      {!remote && <label className="auto-control">
-        <input type="checkbox" role="switch" checked={state.auto} onChange={() => dispatch({ type: 'auto' })} />
-        {t('Auto-approve', '自动审核')}
-      </label>}
-
-        {/* 将来可增加字段审核闭环 */}
-    <label className="auto-control">
-        <input type="checkbox" role="switch" checked={state.auto} onChange={() => dispatch({ type: 'auto' })} />
+      <label className="auto-control">
+        <input type="checkbox" role="switch" checked={!!state.auto} onChange={() => dispatch({ type: 'auto' })} />
         {t('Auto-approve', '自动审核')}
       </label>
-
 
       <div className="speed-group">
         <button className="icon-button" title={pauseLabel} aria-label={pauseLabel} onClick={() => dispatch({ type: 'pause', now: Date.now() })}>

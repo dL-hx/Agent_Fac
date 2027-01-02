@@ -177,6 +177,37 @@ class Service(unittest.TestCase):
         for httpd in (fixture,gh_fixture):
             httpd.shutdown()
 
+    def test_auto_approval(self):
+        sid="auto"
+        create=dict(type="create",title="自动审核任务",category="Feature",source="proj")
+        with TestClient(server.app,base_url=url) as c:
+            added=send(c,{"type":"addWorkspace","workspace":{"id":sid,"name":"自动审核"},"sources":["proj"]})
+            self.assertEqual(added.status_code,200,added.text)
+            # Off by default: a finished task waits in review and is never forced through.
+            self.assertFalse(get_space(c,sid)["auto"])
+            self.assertEqual(send_to(c,sid,create).status_code,200)
+            self.assertEqual(wait_phase(c,1,"review",sid=sid)["phase"],"review")
+            time.sleep(1.0)
+            self.assertEqual(task_in(c,sid,1)["phase"],"review")
+            # The switch toggles, and a stale view of it is rejected.
+            self.assertEqual(send_to(c,sid,{"type":"auto","auto":False}).status_code,200)
+            self.assertTrue(get_space(c,sid)["auto"])
+            self.assertEqual(send_to(c,sid,{"type":"auto","auto":False}).status_code,409)
+            # Auto-approval on: the waiting task is delivered without a human decision.
+            self.assertEqual(wait_phase(c,1,"done",sid=sid)["phase"],"done")
+            self.assertEqual(sum(get_space(c,sid)["totals"]),1)
+            # A new task runs the whole relay and ships on its own.
+            self.assertEqual(send_to(c,sid,create).status_code,200)
+            self.assertEqual(wait_phase(c,2,"done",sid=sid)["phase"],"done")
+            self.assertEqual(sum(get_space(c,sid)["totals"]),2)
+            # Turning it off again leaves the next task for a human.
+            self.assertEqual(send_to(c,sid,{"type":"auto","auto":True}).status_code,200)
+            self.assertFalse(get_space(c,sid)["auto"])
+            self.assertEqual(send_to(c,sid,create).status_code,200)
+            self.assertEqual(wait_phase(c,3,"review",sid=sid)["phase"],"review")
+            time.sleep(1.0)
+            self.assertEqual(task_in(c,sid,3)["phase"],"review")
+
     def test_default_prompts_and_legacy_backfill(self):
         # Sixteen distinct job descriptions: every preset has its own role and prompt.
         self.assertEqual(len(server.DEFAULT_CREW),16)
@@ -566,7 +597,8 @@ class Service(unittest.TestCase):
 
             answers[2]='{"passed":true,"report":"QA_REPORT: 加法符合要求"}'
             self.assertFalse(snapshot(c)["auto"])
-            self.assertEqual(send(c,{"type":"auto","auto":False}).status_code,409)
+            # Auto-approval is a real switch now; a stale view of it is still rejected.
+            self.assertEqual(send(c,{"type":"auto","auto":True}).status_code,409)
             self.assertEqual(send(c,create).status_code,200)
             t3=wait_phase(c,3,"review")
             self.assertEqual(send(c,dict(approve,id=3,version=t3["version"])).status_code,200)

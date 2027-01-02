@@ -613,7 +613,9 @@ def load(sid):
     row = db.execute("SELECT body FROM spaces WHERE id=?",(sid,)).fetchone()
     require(row,"工作区不存在",404)
     s = json.loads(row[0])
-    s["auto"]=False
+    # Auto-approval is a workspace switch the user owns: keep the saved value instead of
+    # forcing manual review. Off simply leaves finished tasks waiting for a human.
+    s["auto"]=bool(s.get("auto"))
     s.setdefault("repos",{})
     s.setdefault("directory","")
     s.setdefault("uploads",{})
@@ -1028,7 +1030,8 @@ def command(s,a):
         require(a["paused"]==s["paused"],"暂停状态已变化",409)
         s["paused"]=not s["paused"]
     elif op=="auto":
-        raise HTTPException(409,"交付需要人工确认")
+        require(a["auto"]==s["auto"],"自动审核状态已变化",409)
+        s["auto"]=not s["auto"]
     elif op in ("saveAgent","removeAgent"):
         crew=s["crew"]
         agent_id=a.get("id")
@@ -1476,6 +1479,34 @@ async def guarded(sid,task,agent,model,version):
         if current and current["phase"] in ("claim","code","test","accept","queue"):
             update(sid,current["id"],current["version"],phase="fix",agent=agent["id"],error="执行器异常，请重试")
 
+def shippable(s,t):
+    agent=t.get("agent")
+    return bool((t.get("files") or t.get("artifact")) and t.get("audit") and t.get("checks")
+        and isinstance(agent,int) and not isinstance(agent,bool) and 0<=agent<len(s["totals"]))
+
+def auto_approve(sid):
+    """Ship every task waiting in review while auto-approval is on.
+
+    Auto-approval is a workspace switch, not a per-task verdict: when it is on a finished
+    task is delivered without a human decision, and when it is off the task simply stays
+    in review — nothing here forces that review to happen.
+    """
+    with db:
+        s=load(sid)
+        if not s["auto"]:
+            return
+        waiting=[t for t in s["tasks"] if t["phase"]=="review"]
+        if not waiting:
+            return
+        for t in waiting:
+            # A task the relay never finished (no deliverable, no report, no employee)
+            # stays in review so a human decides what to do with it.
+            if not shippable(s,t):
+                continue
+            archive(s,t)
+            ship(s,t,False)
+        save(s)
+
 async def worker():
     # Runs in flight across every workspace. They are independent subprocesses, so a
     # freed employee can immediately claim the next station of any task.
@@ -1484,6 +1515,8 @@ async def worker():
         dispatched=False
         for sid in ids():
             s=load(sid)
+            if s["auto"] and any(t["phase"]=="review" for t in s["tasks"]):
+                auto_approve(sid)
             # Dispatch every queued task to a different idle employee; each run
             # proceeds in the background so several employees work in parallel.
             while True:
