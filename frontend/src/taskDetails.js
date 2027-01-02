@@ -10,7 +10,6 @@
 //   (with dataUrl) on each task in the state snapshot the UI sends to the transport,
 //   and the backend must persist/return them on the resulting task.
 
-export const MAX_IMAGES = 6
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 export const MAX_DESCRIPTION = 10000
 export const MAX_ACCEPTANCE = 5000
@@ -58,7 +57,7 @@ export function normalizeAttachments(list) {
   const out = []
   for (const raw of list) {
     const item = normalizeAttachment(raw)
-    if (!item || seen.has(item.id) || out.length >= MAX_IMAGES) continue
+    if (!item || seen.has(item.id)) continue
     seen.add(item.id)
     out.push(item)
   }
@@ -94,10 +93,10 @@ export function withDetailPayload(data, action) {
   }
 }
 
-// Phase 2 contract, part 2: flow commands (approve / rework / retry / approveAll)
+// Phase 2 contract, part 2: flow commands (approve / rework / retry / retryStep / approveAll)
 // must be acknowledged with the images of the moved tasks still attached.
 export function flowImageExpectations(tasks, action) {
-  if (!['approve', 'rework', 'retry', 'approveAll'].includes(action.type)) return []
+  if (!['approve', 'rework', 'retry', 'retryStep', 'approveAll'].includes(action.type)) return []
   const moved = action.type === 'approveAll'
     ? tasks.filter(task => task.phase === 'review')
     : tasks.filter(task => task.id === action.id)
@@ -125,9 +124,8 @@ export function formatBytes(bytes) {
 }
 
 /** Human readable validation message for a candidate file, or '' when accepted. */
-export function validateImageFile(file, count) {
+export function validateImageFile(file) {
   if (!file) return 'invalid'
-  if (count >= MAX_IMAGES) return 'limit'
   if (!IMAGE_TYPES.includes(file.type)) return 'type'
   if (file.size > MAX_IMAGE_BYTES) return 'size'
   return ''

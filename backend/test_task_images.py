@@ -154,11 +154,11 @@ class Images(unittest.TestCase):
         self.assertEqual(r.status_code,200,r.text)
         self.assertEqual(task()["attachments"],[])
         self.assertEqual(c.get(space_path(sid)+f"/task-images/{first}").status_code,404)
-        # Max 6 per task.
+        # Preserve all images beyond the old six-image limit.
         seven=[{"dataUrl":data_url(png(1,1))} for _ in range(7)]
         r=send(c,sid,{"type":"create","title":"超限","category":"Feature","source":"proj","attachments":seven})
-        self.assertEqual(r.status_code,422,r.text)
-        self.assertIn("6",r.json()["detail"])
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual(len(server.find(server.load(sid),r.json()["id"])["attachments"]),7)
 
     def test_04_isolation_and_history_and_delete(self):
         c,sid=self.c,self.sid
@@ -324,6 +324,48 @@ class Images(unittest.TestCase):
         base=Path(server.workspace_dir(server.load(sid)))
         self.assertEqual(Path(wpath).resolve(),(base/"assets").resolve()/job["attachments"][0]["name"])
         self.assertEqual(Path(wpath).read_bytes(),raw)
+
+    def test_06_checkpoint_rework_and_clear(self):
+        sid="resume"
+        s=server.blank(dict(id=sid,name=sid,description="",demo=False),["proj"])
+        s["paused"]=True
+        with server.db:
+            server.save(s)
+        create=dict(type="create",title="Fix layout",source="proj",category="Bug")
+        tid=send(self.c,sid,create).json()["id"]
+        def task():
+            return server.find(server.load(sid),tid)
+        plan=dict(developer="fix",reviewer="check")
+        files=[dict(path="index.html",content="<main>ok</main>")]
+        server.update(sid,tid,task()["version"],phase="test",plan=plan,files=files,checks="ok")
+        server.recover_interrupted(sid)
+        self.assertEqual((task()["phase"],server.stage_of(task()),task()["fraction"]),("queue","qa",.5))
+        server.advance(sid,tid,task()["version"],dict(stage="qa",qaPassed=False,audit="change layout"))
+        server.advance(sid,tid,task()["version"],dict(stage="lead",final=True,passed=False,summary="changes"))
+        self.assertEqual(task()["phase"],"review")
+        self.assertEqual(send(self.c,sid,dict(type="rework",id=tid,version=task()["version"])).status_code,200)
+        self.assertEqual((task()["plan"],server.stage_of(task()),task()["feedback"]),(plan,"code","change layout"))
+        server.update(sid,tid,task()["version"],phase="code")
+        other=send(self.c,sid,create).json()["id"]
+        self.assertEqual(send(self.c,sid,dict(type="clearTasks")).json()["removed"],[other])
+        self.assertEqual(task()["phase"],"code")
+
+    def test_07_usage_and_scheduling(self):
+        sid="usage"
+        s=server.blank(dict(id=sid,name=sid,description="",demo=False),["proj"])
+        with server.db:
+            server.save(s)
+        server.record_usage(sid,1,"code","Dev","local",dict(prompt_tokens=100,completion_tokens=50,
+            prompt_tokens_details=dict(cached_tokens=40),cost_usd=.01))
+        server.record_usage(sid,1,"code","Dev","local",None)
+        row=self.c.get(space_path(sid)+"/usage?days=7").json()[0]
+        self.assertEqual((row["calls"],row["total"],row["cached"],row["cost"],row["measured"]),(2,150,40,.01,1))
+        self.assertEqual(self.c.get(space_path(self.sid)+"/usage").json(),[])
+        s["tasks"]=[dict(id=1,phase="code",agent=0),dict(id=2,phase="queue",priority="high",plan={}),
+                    dict(id=3,phase="queue",priority="low")]
+        self.assertEqual(server.next_assignment(s)[0]["id"],3)
+        s["tasks"][0]["phase"]="review"
+        self.assertEqual(server.next_assignment(s)[0]["id"],2)
 
 if __name__=="__main__":
     unittest.main(verbosity=2)

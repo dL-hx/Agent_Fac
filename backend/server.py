@@ -18,6 +18,9 @@ db = sqlite3.connect(DATA / "factory.sqlite",check_same_thread=False)
 db.executescript("""
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS token_usage(space TEXT,at INTEGER,task INTEGER,stage TEXT,employee TEXT,
+    model TEXT,input INTEGER,output INTEGER,cached INTEGER,total INTEGER,cost REAL);
+CREATE INDEX IF NOT EXISTS usage_time ON token_usage(space,at);
 CREATE TABLE IF NOT EXISTS commands(key TEXT PRIMARY KEY, body TEXT, answer TEXT);
 CREATE TABLE IF NOT EXISTS history(space TEXT,task INTEGER,version INTEGER,body TEXT,PRIMARY KEY(space,task,version));
 PRAGMA user_version=1;
@@ -97,7 +100,6 @@ RESERVED_NAMES={"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LP
 MAX_FILES=500
 MAX_UPLOAD=10*1024*1024
 MAX_IMAGE_BYTES=5*1024*1024
-MAX_IMAGES=6
 IMAGE_UPLOAD_TTL=24*60*60*1000
 IMAGE_TYPES=(("png","image/png",lambda b:b.startswith(b"\x89PNG\r\n\x1a\n")),
     ("jpg","image/jpeg",lambda b:b.startswith(b"\xff\xd8\xff")),
@@ -156,7 +158,7 @@ def normalize_attachments(s,items,tid=None,save=True):
     POST /task-images) or an inline image ({dataUrl|data,...}) that is persisted here.
     Returns [(attachment_id, meta)] keeping incoming order.
     """
-    require(isinstance(items,list) and len(items)<=MAX_IMAGES,"每个任务最多保留 6 张图片")
+    require(isinstance(items,list),"图片列表格式错误")
     resolved=[];seen=set()  # (existing meta or None, raw bytes, name)
     for item in items:
         require(isinstance(item,dict),"图片引用格式错误")
@@ -611,7 +613,7 @@ def load(sid):
     row = db.execute("SELECT body FROM spaces WHERE id=?",(sid,)).fetchone()
     require(row,"工作区不存在",404)
     s = json.loads(row[0])
-    s.setdefault("auto",False)
+    s["auto"]=False
     s.setdefault("repos",{})
     s.setdefault("directory","")
     s.setdefault("uploads",{})
@@ -986,16 +988,6 @@ def ship(s,task,manual):
     event(s,task,"done",manual)
     deliver(s,task,manual)
 
-def auto_approve(s):
-    changed=False
-    for task in [t for t in s["tasks"] if t["phase"]=="review" and not t.get("error")]:
-        if not ((task.get("files") or task.get("artifact")) and task.get("audit") and task.get("checks")):
-            continue
-        archive(s,task)
-        ship(s,task,False)
-        changed=True
-    return changed
-
 def command(s,a):
     op=a["type"]
     sid=s["workspace"]["id"]
@@ -1036,8 +1028,7 @@ def command(s,a):
         require(a["paused"]==s["paused"],"暂停状态已变化",409)
         s["paused"]=not s["paused"]
     elif op=="auto":
-        require(isinstance(a["auto"],bool) and a["auto"]==s["auto"],"自动审核状态已变化",409)
-        s["auto"]=not s["auto"]
+        raise HTTPException(409,"交付需要人工确认")
     elif op in ("saveAgent","removeAgent"):
         crew=s["crew"]
         agent_id=a.get("id")
@@ -1125,34 +1116,60 @@ def command(s,a):
             useAgentModel=follow,custom=True,phase="queue",fraction=0)
         event(s,t,"queue" if op=="create" else "edit",True)
         result["id"]=t["id"]
-    elif op in ("approve","rework","retry","approveAll"):
+    elif op in ("approve","rework","retry","retryStep","approveAll"):
         items=a["items"] if op=="approveAll" else [a]
         result["conflicts"]=[]
         for item in items:
             t=find(s,item["id"])
-            valid=t.get("error") if op=="retry" else t["phase"]=="review"
+            valid=t["phase"]=="review" or (op in ("retry","retryStep") and t.get("error"))
             if not valid or t["version"]!=item["version"]:
                 if op!="approveAll":
                     raise HTTPException(409,"任务状态已变化，请重新查看")
                 result["conflicts"].append(t["id"])
                 continue
             archive(s,t)
-            if op in ("retry","rework"):
-                previous=json.dumps(t["files"],ensure_ascii=False) if t.get("files") else t.get("artifact","")
-                t.update(phase="queue",fraction=0,previous=previous,feedback=a.get("reason") or t.get("error") or t.get("audit",""))
-                for k in ("error","agent","stage","plan","artifact","files","checks","audit","summary","qaPassed","workers"):
+            if op in ("retry","rework","retryStep"):
+                current=stage_of(t)
+                resume="plan" if op=="retry" else "code" if op=="rework" and t.get("plan") else a.get("stage",current)
+                require(resume in STAGES and STAGES.index(resume)<=STAGES.index(current),"前置步骤尚未完成")
+                feedback=a.get("reason") or (t.get("audit") if resume=="code" else t.get("feedback")) or ""
+                previous=json.dumps(t["files"],ensure_ascii=False) if t.get("files") else t.get("previous","")
+                drop={"plan":("plan","files","checks","audit","summary","qaPassed"),
+                      "code":("files","checks","audit","summary","qaPassed"),
+                      "qa":("audit","qaPassed","summary"),
+                      "lead":("summary",)}[resume]
+                for k in ("error","agent","stage","startedAt","recommended")+drop:
                     t.pop(k,None)
+                if resume=="plan":
+                    t.pop("workers",None)
+                    t.pop("previous",None)
+                    feedback=a.get("reason") or ""
+                if resume=="code" and previous:
+                    t["previous"]=previous
+                index=STAGES.index(resume)
+                t.update(phase="queue",fraction=STATION_FRACTION[STAGES[index-1]] if index else 0,feedback=feedback)
                 event(s,t,"rework",True)
             else:
                 ship(s,t,True)
     elif op=="removeTask":
         t=find(s,a["id"])
         require(t["version"]==a["version"],"任务已变化，请刷新",409)
-        require(t["phase"] in ("queue","done"),"任务正在执行或待审核，请先暂停或完成后再删除",409)
+        require(t["phase"] not in ("claim","code","test","accept"),"任务正在执行，请等待完成后再删除",409)
         archive(s,t)
         s["tasks"]=[x for x in s["tasks"] if x["id"]!=t["id"]]
         drop_uploads(s,attachment_ids(t))
         result["id"]=t["id"]
+    elif op=="clearTasks":
+        # Remove every task that is not actively running; running stations finish first.
+        removed=[]
+        for t in list(s["tasks"]):
+            if t["phase"] in ("claim","code","test","accept"):
+                continue
+            archive(s,t)
+            drop_uploads(s,attachment_ids(t))
+            removed.append(t["id"])
+        s["tasks"]=[t for t in s["tasks"] if t["id"] not in set(removed)]
+        result["removed"]=removed
     elif op=="saveGithub":
         project=a.get("project")
         require(isinstance(project,str) and project in s["sources"],"项目不存在")
@@ -1273,7 +1290,7 @@ def claim(sid,t,agent,model):
     # fraction starts at 0 so the visible progress equals the floor reached by the
     # previous station (claim 0, code 5, test 72, accept 72) and never moves backwards.
     return update(sid,t["id"],t["version"],phase=STATION_PHASE[stage],stage=stage,agent=agent["id"],
-        attempt=t["attempt"]+1,model=model,fraction=0,
+        attempt=t["attempt"]+1,model=model,fraction=0,startedAt=now(),
         workers=list(t.get("workers") or [])+[agent["id"]])
 
 def advance(sid,tid,version,data):
@@ -1291,11 +1308,7 @@ def advance(sid,tid,version,data):
             return None
         t.update(fields)
         if final:
-            # The last station decides whether the delivery goes to human review.
-            t["phase"]="review" if passed else "fix"
-            t["fraction"]=1 if passed else 0
-            if not passed:
-                t["error"]="审核未通过，请查看报告后重试"
+            t.update(phase="review",fraction=1,recommended=passed)
             event(s,t,t["phase"])
         else:
             # Back in line: release this employee, keep the results for the next station.
@@ -1305,6 +1318,24 @@ def advance(sid,tid,version,data):
             t["fraction"]=STATION_FRACTION[stage]
         save(s)
         return t["version"]
+
+def record_usage(sid,tid,stage,employee,model,usage):
+    data=usage if isinstance(usage,dict) else {}
+    def count(value):
+        return value if type(value) is int and 0<=value<10**12 else None
+    incoming=count(data.get("prompt_tokens",data.get("input_tokens")))
+    outgoing=count(data.get("completion_tokens",data.get("output_tokens")))
+    details=data.get("prompt_tokens_details")
+    cached=count(details.get("cached_tokens") if isinstance(details,dict) else data.get("prompt_cache_hit_tokens"))
+    total=count(data.get("total_tokens"))
+    if total is None and incoming is not None and outgoing is not None:
+        total=incoming+outgoing
+    cost=data.get("cost_usd",data.get("cost"))
+    if type(cost) not in (int,float) or not 0<=cost<10**9:
+        cost=None
+    with db:
+        db.execute("INSERT INTO token_usage VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (sid,now(),tid,stage,employee,model,incoming,outgoing,cached,total,cost))
 
 async def run(sid,tid,version,agent,model):
     aid=agent["id"]
@@ -1365,6 +1396,9 @@ async def run(sid,tid,version,agent,model):
                 if not line.startswith(b"OPENBOT:"):
                     continue
                 data=json.loads(line[8:])
+                if "usage" in data:
+                    record_usage(sid,tid,job["stage"],agent["name"],model["model"],data["usage"])
+                    continue
                 if data.get("error"):
                     error=data["error"]
                     break
@@ -1408,10 +1442,12 @@ def next_assignment(s):
     # One active station per employee; disabled, archived and busy employees cannot claim.
     # A task whose previous station just finished is back in the queue with its
     # next stage, and the employee who ran the previous station is skipped.
-    queue=[t for t in s["tasks"] if t["phase"]=="queue"]
+    # Only one writer per workspace. Other stations may run concurrently.
+    writing=any(t["phase"]=="code" for t in s["tasks"])
+    queue=[t for t in s["tasks"] if t["phase"]=="queue" and not (writing and stage_of(t)=="code")]
     if not queue or s["paused"]:
         return None
-    busy={t.get("agent") for t in s["tasks"] if t["phase"] not in ("queue","done")}
+    busy={t.get("agent") for t in s["tasks"] if t["phase"] in STATION_PHASE.values()}
     idle=[a for a in s["crew"] if a.get("enabled") and not a.get("archived") and a["id"] not in busy]
     if not idle:
         return None
@@ -1430,8 +1466,6 @@ def next_assignment(s):
         model=model or default or next(iter(s["models"]),None)
     else:
         model=task.get("model")
-    if not model:
-        return None
     return task,agent,model
 
 async def guarded(sid,task,agent,model,version):
@@ -1450,8 +1484,6 @@ async def worker():
         dispatched=False
         for sid in ids():
             s=load(sid)
-            if s.get("auto") and auto_approve(s):
-                save(s)
             # Dispatch every queued task to a different idle employee; each run
             # proceeds in the background so several employees work in parallel.
             while True:
@@ -1459,6 +1491,9 @@ async def worker():
                 if not pick:
                     break
                 task,agent,model=pick
+                if not model:
+                    update(sid,task["id"],task["version"],phase="fix",error="未找到可用模型，请配置后重试")
+                    continue
                 version=claim(sid,task,agent,model)
                 if version is None:
                     continue
@@ -1477,6 +1512,13 @@ async def worker():
         elif not dispatched:
             await asyncio.sleep(.45)
 
+def recover_interrupted(sid):
+    for t in load(sid)["tasks"]:
+        if t["phase"] in STATION_PHASE.values():
+            index=STAGES.index(stage_of(t))
+            update(sid,t["id"],t["version"],phase="queue",agent=None,
+                fraction=STATION_FRACTION[STAGES[index-1]] if index else 0)
+
 @contextlib.asynccontextmanager
 async def lifespan(app):
     with db:
@@ -1490,9 +1532,7 @@ async def lifespan(app):
             if not directory_of(s):
                 with contextlib.suppress(OSError):
                     workspace_dir(s).mkdir(parents=True,exist_ok=True)
-            for t in s["tasks"]:
-                if t["phase"] in ("claim","code","test","accept"):
-                    update(sid,t["id"],t["version"],phase="fix",error="上次运行中断，请确认后重试")
+            recover_interrupted(sid)
     job=asyncio.create_task(worker())
     app.state.worker=job
     yield
@@ -1627,6 +1667,19 @@ async def spaces():
     return [public_space(s) for s in result]
 
 prefix="/api/v1/workspaces/{sid}"
+
+@app.get(prefix+"/usage")
+async def usage_stats(sid:str,days:int=30):
+    load(sid)
+    require(days in (7,30,90))
+    rows=db.execute("""SELECT date(at/1000,'unixepoch','localtime') day,task,stage,employee,model,
+        sum(input) input,sum(output) output,sum(cached) cached,sum(total) total,sum(cost) cost,
+        count(*) calls,count(cost) priced,count(total) measured,
+        sum(CASE WHEN cached IS NOT NULL THEN input END) eligible
+        FROM token_usage WHERE space=? AND at>=1000*unixepoch('now','localtime','start of day',?,'utc')
+        GROUP BY day,task,stage,employee,model ORDER BY day DESC""",(sid,f"-{days-1} days"))
+    keys=[c[0] for c in rows.description]
+    return [dict(zip(keys,row)) for row in rows]
 
 @app.get(prefix+"/factory")
 async def factory(sid:str):
@@ -1879,7 +1932,7 @@ async def write(req:Request,sid:str,tid:int|None=None):
     key=req.headers.get("idempotency-key","")
     require(1<=len(key)<=100,"缺少幂等键")
     length=req.headers.get("content-length","")
-    cap=MAX_IMAGES*MAX_IMAGE_DATAURL+100000
+    cap=64*1024*1024
     require(not (length.isdigit() and int(length)>cap),"上传内容过大",413)
     raw=await req.body()
     require(len(raw)<=cap,"上传内容过大",413)

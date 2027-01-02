@@ -1,4 +1,6 @@
 import { useState, useEffect, useEffectEvent } from 'react'
+import { ChartColumn } from 'lucide-react'
+import { Usage } from './Usage'
 import { LayoutGrid, Users, Boxes, Clock3, CheckCheck, Activity, Settings2, Folder, ChevronsUpDown, ListChecks, Pencil } from 'lucide-react'
 import { ThemeSwitch } from './Theme'
 import { LanguageSwitch, useT } from './i18n'
@@ -49,6 +51,7 @@ function Workspace({state,dispatch,spaces,failed,offline,error}) {
   }, [state.paused])
   const [route, setRoute] = useState(() => window.location.hash.slice(1))
   const pages = {
+    ...(remote && { usage: t('Token usage','Token 统计') }),
     agents: t('AI agents', 'AI 员工管理'),
     tasks: t('Tasks', '任务面板'),
     commits: t('Git commits', 'Git 提交管理'),
@@ -100,6 +103,7 @@ function Workspace({state,dispatch,spaces,failed,offline,error}) {
         {navLink('tasks', ListChecks)}
         {navLink('commits', GitCommitHorizontal)}
         {navLink('activity', Activity)}
+        {remote && navLink('usage', ChartColumn)}
         {navLink('agents', Users)}
         <span className="rail-end">{navLink('models', Settings2)}</span>
       </nav>
@@ -117,10 +121,11 @@ function Workspace({state,dispatch,spaces,failed,offline,error}) {
               <span className="mock-badge">{remote ? 'CrewAI 驱动' : t('Simulation', '模拟运行')}</span>
             </div>}
           </div>
-          {page !== 'models' && page !== 'commits' && page !== 'agents' && <RunControls state={state} dispatch={dispatch} open={open} />}
+          {!['usage','models','commits','agents'].includes(page) && <RunControls state={state} dispatch={dispatch} open={open} />}
         </div>
         {page === 'agents' && <Agents state={state} dispatch={dispatch} open={open} />}
         {page === 'models' && <Models state={state} dispatch={dispatch} />}
+        {page === 'usage' && <Usage state={state} />}
         {page === 'commits' && <Commits state={state} dispatch={dispatch} />}
 
         {page === 'tasks' && <Tasks state={state} open={open} />}

@@ -12,6 +12,8 @@ export const phases = {
 }
 
 if (remote) {
+  phases.test.from = 50
+  phases.test.to = 72
   phases.queue.label = '待下一棒'
   phases.claim.label = '主控分派'
   phases.code.label = '开发实现'
@@ -90,6 +92,7 @@ export function makeTask(id) {
 }
 
 export function progress(task) {
+  if (task.displayProgress != null) return task.displayProgress
   // A relayed task waiting in the queue keeps the progress its finished station reached.
   if (task.phase === 'queue') return Math.floor((task.fraction || 0) * 100)
   const { from, to } = phases[task.phase]

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, Image as ImageIcon, ImagePlus, RefreshCw, Trash2, X, ZoomIn } from 'lucide-react'
 import { useT } from './i18n'
 import {
-  formatBytes, IMAGE_TYPES, MAX_IMAGES, MAX_IMAGE_EDGE, makeImageId, validateImageFile,
+  formatBytes, IMAGE_TYPES, MAX_IMAGE_EDGE, makeImageId, validateImageFile,
 } from './taskDetails'
 import './images.css'
 
@@ -51,7 +51,6 @@ export function readImageFile(file) {
 }
 
 const errorText = (reason, t) => ({
-  limit: t(`You can attach up to ${MAX_IMAGES} images.`, `最多只能上传 ${MAX_IMAGES} 张图片。`),
   type: t('Only PNG, JPG, WebP or GIF images are supported.', '仅支持 PNG、JPG、WebP 或 GIF 图片。'),
   size: t('Each image must be 5 MB or smaller.', '单张图片不能超过 5 MB。'),
   read: t('Could not read the file. Please try again.', '读取文件失败，请重试。'),
@@ -162,7 +161,6 @@ export function ImageField({ value, onChange, disabled = false }) {
   const [view, setView] = useState(-1)
   const trigger = useRef(null)
   const hintId = useId()
-  const remaining = MAX_IMAGES - value.length
   // Closing the lightbox returns focus to the preview button that opened it.
   function openPreview(index, event) {
     trigger.current = event.currentTarget
@@ -179,7 +177,7 @@ export function ImageField({ value, onChange, disabled = false }) {
     const rejected = []
     const accepted = []
     for (const file of files) {
-      const reason = validateImageFile(file, value.length + accepted.length)
+      const reason = validateImageFile(file)
       if (reason) rejected.push({ name: file.name, reason })
       else accepted.push(file)
     }
@@ -194,8 +192,8 @@ export function ImageField({ value, onChange, disabled = false }) {
       if (result.status === 'fulfilled') added.push(result.value)
       else failed.push({ name: accepted[i].name, reason: result.reason?.message || 'read' })
     })
-    if (failed.length) setProblems(prev => [...prev, ...failed.slice(0, MAX_IMAGES)])
-    if (added.length) onChange([...value, ...added].slice(0, MAX_IMAGES))
+    if (failed.length) setProblems(prev => [...prev, ...failed])
+    if (added.length) onChange([...value, ...added])
   }
 
   function remove(id) {
@@ -213,7 +211,7 @@ export function ImageField({ value, onChange, disabled = false }) {
     <div className="image-field" data-dragging={dragging || undefined}>
       <div className="image-field-head">
         <span className="image-field-title" id={hintId}>
-          {t('Images', '图片')} <small>{value.length} / {MAX_IMAGES}</small>
+          {t('Images', '图片')} <small>{value.length}</small>
         </span>
         {value.length > 0 && !disabled && (
           <button type="button" className="image-clear" onClick={clear}>{t('Remove all', '清空图片')}</button>
@@ -241,7 +239,7 @@ export function ImageField({ value, onChange, disabled = false }) {
           ))}
         </ul>
       )}
-      {!disabled && remaining > 0 && (
+      {!disabled && (
         <div className="image-drop" data-dragging={dragging || undefined}
           onDragOver={event => { if (event.dataTransfer?.types?.includes('Files')) { event.preventDefault(); setDragging(true) } }}
           onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false) }}
@@ -257,9 +255,6 @@ export function ImageField({ value, onChange, disabled = false }) {
             {t('or drop here · PNG, JPG, WebP, GIF · up to 5 MB each', '或拖拽到此处 · 支持 PNG、JPG、WebP、GIF · 单张不超过 5 MB')}
           </span>
         </div>
-      )}
-      {!disabled && remaining <= 0 && (
-        <p className="image-note">{t(`Reached the limit of ${MAX_IMAGES} images. Remove one to add another.`, `已达 ${MAX_IMAGES} 张上限，移除一张后可继续添加。`)}</p>
       )}
       <div className="image-problems" role="alert" aria-live="polite">
         {problems.map((problem, i) => (

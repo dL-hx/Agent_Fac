@@ -369,6 +369,7 @@ class Service(unittest.TestCase):
             self.assertEqual({e["agent"] for e in events},{17})
 
             self.assertEqual(send_to(c,sid,{"type":"removeAgent","id":17}).status_code,409)
+            self.assertEqual(send_to(c,sid,{"type":"pause","paused":False}).status_code,200)
             self.assertEqual(send_to(c,sid,{"type":"create","title":"等待空位","category":"Feature","source":"proj"}).status_code,200)
             time.sleep(1.2)
             queued=task_in(c,sid,2)
@@ -390,6 +391,7 @@ class Service(unittest.TestCase):
             self.assertEqual(delivery["workspaceError"],"")
             self.assertTrue((server.DATA/"workspaces"/sid/"src"/"add.js").is_file())
             before=len(model_calls)
+            self.assertEqual(send_to(c,sid,{"type":"pause","paused":True}).status_code,200)
             t2=wait_phase(c,2,"review",sid=sid)
             self.assertEqual(t2["agent"],17)
             self.assertEqual(t2["model"]["id"],"configured")
@@ -528,15 +530,15 @@ class Service(unittest.TestCase):
             self.assertIn("QA_REPORT",calls[base+3])
             self.assertIn("语法检查",t["checks"])
             approve=dict(type="approve",id=1,version=t["version"])
-            self.assertEqual(send(c,dict(approve,type="rework",reason="请再次核查")).status_code,200)
+            self.assertEqual(send(c,dict(approve,type="retryStep",stage="plan",reason="请再次核查")).status_code,200)
             self.assertEqual(send(c,approve).status_code,409)
             t=ready(c)
             self.assertEqual(t["phase"],"review")
-            # Rework restarts the relay from planning with a fresh set of employees.
+            # Explicit replanning starts with fresh instructions.
             self.assertEqual(t["workers"],[4,5,6,7])
             self.assertEqual(t["agent"],7)
             self.assertIn("请再次核查",calls[base+4])
-            self.assertIn("return a+b",calls[base+4])  # previous project files are fed back on rework
+            self.assertNotIn('"previous": [{"path"',calls[base+4])
             approve["version"]=t["version"]
             with ThreadPoolExecutor(2) as pool:
                 codes=list(pool.map(lambda _:send(c,approve).status_code,range(2)))
@@ -555,19 +557,19 @@ class Service(unittest.TestCase):
             answers[2]='{"passed":false,"report":"不符合条件"}'
             send(c,create)
             t=ready(c)
-            self.assertTrue(t.get("error"),t)
+            self.assertFalse(t.get("recommended"))
             self.assertEqual(t["id"],2)
             self.assertEqual(t["workers"],[8,9,10,11])
             self.assertEqual(t["agent"],11)
-            self.assertEqual(t["phase"],"fix")
-            self.assertEqual(send(c,dict(approve,id=t["id"],version=t["version"])).status_code,409)
+            self.assertEqual(t["phase"],"review")
+            self.assertFalse(t.get("error"))
 
             answers[2]='{"passed":true,"report":"QA_REPORT: 加法符合要求"}'
             self.assertFalse(snapshot(c)["auto"])
-            self.assertEqual(send(c,{"type":"auto","auto":False}).status_code,200)
-            self.assertTrue(snapshot(c)["auto"])
             self.assertEqual(send(c,{"type":"auto","auto":False}).status_code,409)
             self.assertEqual(send(c,create).status_code,200)
+            t3=wait_phase(c,3,"review")
+            self.assertEqual(send(c,dict(approve,id=3,version=t3["version"])).status_code,200)
             t3=wait_phase(c,3,"done")
             self.assertEqual(t3["phase"],"done")
             self.assertEqual(t3["workers"],[12,13,14,15])
@@ -576,7 +578,6 @@ class Service(unittest.TestCase):
             repo=snapshot(c)["repos"]["本地项目"]
             self.assertEqual([e["taskId"] for e in repo["pending"]],[3,1])
 
-            self.assertEqual(send(c,{"type":"auto","auto":True}).status_code,200)
             self.assertFalse(snapshot(c)["auto"])
             self.assertEqual(send(c,create).status_code,200)
             t4=wait_phase(c,4,"review")
@@ -668,8 +669,8 @@ class Service(unittest.TestCase):
             self.assertEqual(send(c,create).status_code,200)
             t6=wait_phase(c,6,"review")
             self.assertEqual(t6["phase"],"review")
-            # 11 still holds the failed task 2 in "fix"; the relay skips busy employees and uses 12.
-            self.assertEqual(t6["workers"],[8,9,10,12])
+            # Task 2 awaits a human decision, leaving employee 11 available.
+            self.assertEqual(t6["workers"],[8,9,10,11])
             self.assertEqual(send(c,dict(type="approve",id=6,version=t6["version"])).status_code,200)
             repo=snapshot(c)["repos"]["本地项目"]
             self.assertEqual([e["taskId"] for e in repo["pending"]],[6,1])
@@ -680,10 +681,9 @@ class Service(unittest.TestCase):
             self.assertIsNone(local_commit["target"])
             self.assertEqual(len(snapshot(c)["repos"]["本地项目"]["history"]),5)
             self.assertEqual([e["taskId"] for e in snapshot(c)["repos"]["本地项目"]["pending"]],[1])
-            # Task 6 was completed by employee 12 (11 was still holding task 2 in "fix").
-            self.assertEqual(snapshot(c)["totals"],totals(0,0,0,1,0,0,0,2,0,0,0,0,1,0,0,1))
+            self.assertEqual(snapshot(c)["totals"],totals(0,0,0,1,0,0,0,2,0,0,0,1,0,0,0,1))
         with TestClient(server.app,base_url=url) as c:
-            self.assertEqual(snapshot(c)["totals"],totals(0,0,0,1,0,0,0,2,0,0,0,0,1,0,0,1))
+            self.assertEqual(snapshot(c)["totals"],totals(0,0,0,1,0,0,0,2,0,0,0,1,0,0,0,1))
             self.assertEqual(c.get(path+"/tasks/1").json()["task"]["phase"],"done")
             self.assertEqual(len(snapshot(c)["repos"]["本地项目"]["history"]),5)
 

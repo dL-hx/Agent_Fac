@@ -29,13 +29,14 @@ test('progress never moves backwards while a task is relayed through four employ
     { phase: 'code', fraction: 0 },       // code station running
     { phase: 'queue', fraction: .5 },
     { phase: 'test', fraction: 0 },       // qa station running
+    { phase: 'test', fraction: .5 },
     { phase: 'queue', fraction: .72 },
     { phase: 'accept', fraction: 0 },     // lead station running
     { phase: 'review', fraction: 1 },
     { phase: 'done', fraction: 1 },
   ]
   const values = steps.map(step => progress(step))
-  assert.deepEqual(values, [0, 5, 5, 50, 72, 72, 72, 96, 100])
+  assert.deepEqual(values, [0, 5, 5, 50, 50, 61, 72, 72, 96, 100])
   for (let i = 1; i < values.length; i++) assert.ok(values[i] >= values[i - 1], `${values[i]} < ${values[i - 1]}`)
   const lanes = groupTasks([{ id: 1, phase: 'accept' }, { id: 2, phase: 'queue' }])
   assert.deepEqual(lanes.Working.map(t => t.id), [1])

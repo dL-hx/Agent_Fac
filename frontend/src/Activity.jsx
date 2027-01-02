@@ -13,6 +13,7 @@ const actions = {
   code: ['Started coding', '编写代码', 'purple'],
   fix: ['Started debugging', '修复缺陷', 'rose'],
   test: ['Started tests', remote?'复核成果':'运行测试', 'blue'],
+  accept: ['Accepting delivery', '验收交付', 'mint'],
   review: ['Requested review', '提交审核', 'amber'],
   done: ['Approved and shipped', '审核通过并交付', 'mint'],
   rework: ['Requested changes', '退回修改', 'rose'],
@@ -77,7 +78,7 @@ export function ActivityChart({ state, onClick }) {
 
 function EventDetail({ event, agent }) {
   const t = useT()
-  const [name, translated, color] = actions[event.phase]
+  const [name, translated, color] = actions[event.phase] ?? ['Updated', '更新', 'idle']
   return (
     <>
       <time>{timeOf(event.at, true)}</time>

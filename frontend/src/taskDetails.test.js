@@ -4,7 +4,7 @@ import { factoryReducer, initFactory } from './engine.js'
 import { crew, sources } from './factory.js'
 import {
   detailPayload, flowImageExpectations, formatBytes, lostFlowImages, MAX_ACCEPTANCE, MAX_DESCRIPTION,
-  MAX_IMAGES, normalizeAttachments, validateImageFile, withDetailPayload,
+  normalizeAttachments, validateImageFile, withDetailPayload,
 } from './taskDetails.js'
 
 const png = (id, name = id + '.png') => ({
@@ -100,7 +100,7 @@ test('attachments are validated and capped', () => {
   assert.equal(normalizeAttachments([{ id: 'x', dataUrl: 'data:image/png,notbase64' }]).length, 0)
   assert.equal(normalizeAttachments([{ id: 'x', dataUrl: 'javascript:alert(1)' }]).length, 0)
   const many = Array.from({ length: 10 }, (_, i) => png('p' + i))
-  assert.equal(normalizeAttachments(many).length, MAX_IMAGES)
+  assert.equal(normalizeAttachments(many).length, many.length)
   // Duplicate ids collapse to the first occurrence.
   assert.deepEqual(normalizeAttachments([png('dup'), png('dup')]).map(i => i.id), ['dup'])
 })
@@ -112,7 +112,7 @@ test('file validation reports the first failing rule', () => {
   assert.equal(validateImageFile(file('image/svg+xml', 10), 0), 'type')
   assert.equal(validateImageFile(file('application/pdf', 10), 0), 'type')
   assert.equal(validateImageFile(file('image/png', 5 * 1024 * 1024 + 1), 0), 'size')
-  assert.equal(validateImageFile(ok, MAX_IMAGES), 'limit')
+  assert.equal(validateImageFile(ok, 100), '')
   assert.equal(validateImageFile(null, 0), 'invalid')
 })
 

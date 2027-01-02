@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react'
+import { phases } from './factory'
 import { lostFlowImages, flowImageExpectations, withDetailPayload } from './taskDetails.js'
 
 const base = '/api/v1/workspaces'
@@ -13,7 +14,39 @@ export function useRemote() {
   const [offline, setOffline] = useState(true)
   const [error, setError] = useState('')
   const request = useRef(0)
-  const state = spaces.find(s => s.workspace.id === selected) || spaces[0]
+  const space = spaces.find(s => s.workspace.id === selected) || spaces[0]
+  const [meters, setMeters] = useState({})
+  useEffect(() => {
+    if (!space) return
+    function tick() {
+      const now = Date.now()
+      setMeters(previous => {
+        const next = {}
+        for (const task of space.tasks) {
+          const { phase, startedAt, id } = task
+          if (!startedAt || phase === 'done') continue
+          const key = space.workspace.id + ':' + id
+          const last = previous[key]
+          const { from, to } = phases[phase]
+          const elapsed = Math.max(0, now - startedAt)
+          const estimate = from + (to - from) * elapsed / (elapsed + 18000)
+          const goal = phase === 'queue' ? task.fraction * 100 :
+            phase === 'fix' ? last ?? ({ plan: 0, code: 5, qa: 50, lead: 72 }[task.stage] || 0) : estimate
+          next[key] = Math.min(goal, (last ?? goal) + 1)
+        }
+        return next
+      })
+    }
+    tick()
+    if (!space.tasks.some(t => ['claim','code','test','accept'].includes(t.phase))) return
+    const timer = setInterval(tick, 250)
+    return () => clearInterval(timer)
+  }, [space])
+  const state = space && { ...space, tasks: space.tasks.map(task => {
+    const amount = meters[space.workspace.id + ':' + task.id]
+    return amount == null || !task.startedAt || ['done','review'].includes(task.phase)
+      ? task : { ...task, displayProgress: Math.floor(amount) }
+  }) }
   async function refresh() {
     const seq = ++request.current
     try {

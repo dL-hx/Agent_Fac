@@ -1,0 +1,31 @@
+.usage { overflow:auto; min-height:0; padding:16px 2% 40px; font-size:14px; color:var(--muted); font-variant-numeric:tabular-nums }
+.usage b,.usage strong,.usage h3,.usage td { color:var(--text) }
+.usage h3 { font-size:16px; margin:30px 0 18px }
+.usage-top { display:grid; grid-template-columns:minmax(230px,1fr) minmax(0,2fr); gap:5%; margin-bottom:36px }
+.usage-total { display:block; font-size:40px; line-height:1.5; overflow-wrap:anywhere }
+.usage-model,.usage-line,.usage-tabs { display:flex; align-items:center; gap:10px }
+.usage-line { justify-content:space-between; flex-wrap:wrap }
+.usage-model { margin-top:22px }
+.usage-model b { flex:1; overflow-wrap:anywhere }
+.usage-model i { width:9px; height:9px; border-radius:50% }
+.usage-tabs { gap:2px; background:var(--panel); padding:3px; border-radius:7px }
+.usage-tabs button,.usage select { background:transparent; border:0; color:inherit; padding:6px 10px; border-radius:5px; cursor:pointer; font-size:13px }
+.usage-tabs button:is([aria-pressed=true],:hover),.usage select { background:var(--surface); color:var(--text) }
+.usage-chart { margin:25px 0 14px 80px; height:180px; position:relative; display:flex; gap:2px }
+.usage-chart span { position:absolute; border-bottom:1px solid var(--line); width:100%; text-indent:-80px; font-size:12px }
+.usage-chart div { flex:1; position:relative; display:flex; flex-direction:column-reverse; align-items:center }
+.usage-chart div:hover { background:var(--line) }
+.usage-chart i { width:85%; max-width:26px; min-height:1px }
+.usage-chart i:last-child { border-radius:4px 4px 0 0 }
+.usage-chart p { position:absolute; top:40%; width:100%; text-align:center; pointer-events:none }
+.usage-stats { display:grid; gap:22px; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); padding-bottom:18px }
+.usage-stats b { display:block; font-size:18px; margin-top:6px }
+.usage table { width:100%; border-collapse:collapse; white-space:nowrap; margin-top:10px }
+.usage :is(td,th) { font-weight:500; text-align:right; padding:13px 8px; border-bottom:1px solid var(--line) }
+.usage :is(td,th):first-child { text-align:left }
+.usage tbody tr:hover { background:var(--panel) }
+@media(max-width:820px) {
+  .usage-top { grid-template-columns:100%; gap:24px }
+  .usage-tabs button { padding:6px }
+  .usage-tabs { flex-wrap:wrap }
+}

@@ -242,6 +242,8 @@ export function factoryReducer(state, action) {
     case 'approve':
     case 'approveAll':
     case 'rework': return advance(state, action)
+    case 'removeTask': return { ...state, tasks: state.tasks.filter(t => t.id !== action.id) }
+    case 'clearTasks': return { ...state, tasks: state.tasks.filter(t => ['claim', 'code', 'test', 'accept'].includes(t.phase)) }
     default: return state
   }
 }
